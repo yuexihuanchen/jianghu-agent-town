@@ -1,0 +1,99 @@
+name: Windows release acceptance
+on:
+  push:
+    branches: [test/windows-release-acceptance]
+
+permissions:
+  contents: read
+
+jobs:
+  portable:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Download and authenticate the published ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $asset = 'Jianghu-Windows-x64-tls-fix.zip'
+          gh release download v0.2.3 --repo $env:GITHUB_REPOSITORY --pattern $asset --dir $env:RUNNER_TEMP
+          if ($LASTEXITCODE -ne 0) { throw "Release download failed." }
+          $archive = Join-Path $env:RUNNER_TEMP $asset
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash.ToLowerInvariant()
+          if ($hash -ne '9a3d1756610e781e33f2394bc54aa1ec2b2ac0acf6e2adc5bee349de786a590d') {
+            throw "Published ZIP digest mismatch: $hash"
+          }
+          Write-Host "Published ZIP SHA256: $hash"
+          $destination = Join-Path $env:RUNNER_TEMP 'Jianghu portable acceptance'
+          Expand-Archive -LiteralPath $archive -DestinationPath $destination
+          $launchers = @(Get-ChildItem -LiteralPath $destination -Filter Play.exe -Recurse -File)
+          if ($launchers.Count -ne 1) { throw "Expected one packaged launcher." }
+          "JIANGHU_TEST_ROOT=$($launchers[0].DirectoryName)" >> $env:GITHUB_ENV
+
+      - name: Verify packaged launcher, backend, Agent and Godot
+        run: |
+          $root = $env:JIANGHU_TEST_ROOT
+          $env:Path = "$env:SystemRoot\System32;$env:SystemRoot"
+          $env:PYTHONHOME = $null
+          $env:PYTHONPATH = $null
+          $env:GH_TOKEN = $null
+          $env:GITHUB_TOKEN = $null
+          [Console]::OutputEncoding = [Text.UTF8Encoding]::new()
+          foreach ($file in 'Play.exe', 'runtime/python.exe', 'server/zhongnan_server.exe', 'game/JianghuGame.exe') {
+            if (-not (Test-Path -LiteralPath (Join-Path $root $file) -PathType Leaf)) {
+              throw "Missing from archive: $file"
+            }
+          }
+
+          $launcher = Join-Path $root 'Play.exe'
+          & $launcher --verify 2>&1 | Tee-Object -Variable smoke
+          $status = $LASTEXITCODE
+          $messages = $smoke | Out-String
+          $errorPattern = 'Failed to read the root certificate store|Cannot open X509CertificateMbedTLS file|Error parsing X509 certificates|SCRIPT ERROR:'
+          if ($status -ne 0 -or $messages -notmatch 'PASS:' -or $messages -match $errorPattern) {
+            throw "Packaged journey verification failed with exit code $status."
+          }
+
+          # Start the normal window, close through the window event, and repeat.
+          # Use the bundled process path so unrelated runner software is ignored.
+          $gameExe = Join-Path $root 'game/JianghuGame.exe'
+          $blocked = @($gameExe, (Join-Path $root 'runtime/python.exe'), (Join-Path $root 'server/zhongnan_server.exe'))
+          for ($round = 1; $round -le 2; $round++) {
+            $stdout = Join-Path $env:RUNNER_TEMP "jianghu-window-$round.stdout"
+            $stderr = Join-Path $env:RUNNER_TEMP "jianghu-window-$round.stderr"
+            $play = Start-Process -FilePath $launcher -WorkingDirectory $root -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+            $game = $null
+            try {
+              $deadline = (Get-Date).AddSeconds(50)
+              while ((Get-Date) -lt $deadline -and -not $play.HasExited) {
+                $game = Get-Process -Name JianghuGame -ErrorAction SilentlyContinue |
+                  Where-Object { $_.Path -eq $gameExe -and $_.MainWindowHandle -ne 0 } |
+                  Select-Object -First 1
+                if ($game) { break }
+                Start-Sleep -Milliseconds 500
+              }
+              if (-not $game) { throw "The normal game window did not open." }
+              Start-Sleep -Seconds 2
+              if (-not $game.CloseMainWindow() -or -not $play.WaitForExit(30000) -or $play.ExitCode -ne 0) {
+                throw "The game could not close cleanly."
+              }
+            } finally {
+              foreach ($log in $stdout, $stderr) {
+                if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Encoding utf8 }
+              }
+            }
+            $normalOutput = (Get-Content -LiteralPath $stdout, $stderr -Encoding utf8) -join [Environment]::NewLine
+            $godotLogs = Get-ChildItem -LiteralPath (Join-Path $root '.local/play/godot') -Filter godot.log -File -Recurse
+            if (-not $godotLogs) { throw "Normal startup produced no Godot log." }
+            $godotOutput = ($godotLogs | ForEach-Object { Get-Content -LiteralPath $_.FullName -Encoding utf8 }) -join [Environment]::NewLine
+            if (($normalOutput + $godotOutput) -match $errorPattern) {
+              throw "Godot reported a certificate or script error."
+            }
+            if (Get-Process | Where-Object { $_.Path -in $blocked }) {
+              throw "A bundled process remained after normal exit."
+            }
+            Write-Host "PASS: Normal window opened and closed (run $round of 2), without certificate errors or lingering processes."
+          }
