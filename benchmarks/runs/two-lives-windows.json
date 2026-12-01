@@ -1,0 +1,67 @@
+{
+  "commit": "a426328262269de986808bcda50313dc7b697231",
+  "platform": "Windows-11-10.0.26300-SP0",
+  "cpu": "AMD64 Family 25 Model 117 Stepping 2, AuthenticAMD",
+  "cases": [
+    {
+      "players": 4,
+      "slow_agent": false,
+      "seconds": 8.0,
+      "transactions": 2066,
+      "successes": 2066,
+      "qps": 258.2,
+      "trade_p95_ms": 19.663,
+      "trade_p99_ms": 25.052,
+      "world_command_p99_us": 6952,
+      "cpu_one_core_pct": 81.8,
+      "rss_end_mib": 19.7,
+      "chat_ok": 0,
+      "chat_total": 0
+    },
+    {
+      "players": 4,
+      "slow_agent": true,
+      "seconds": 8.0,
+      "transactions": 2094,
+      "successes": 2094,
+      "qps": 261.8,
+      "trade_p95_ms": 18.6,
+      "trade_p99_ms": 20.559,
+      "world_command_p99_us": 5823,
+      "cpu_one_core_pct": 85.7,
+      "rss_end_mib": 23.7,
+      "chat_ok": 21,
+      "chat_total": 21
+    },
+    {
+      "players": 16,
+      "slow_agent": false,
+      "seconds": 8.05,
+      "transactions": 2094,
+      "successes": 2094,
+      "qps": 260.2,
+      "trade_p95_ms": 68.316,
+      "trade_p99_ms": 74.202,
+      "world_command_p99_us": 6418,
+      "cpu_one_core_pct": 79.2,
+      "rss_end_mib": 20.9,
+      "chat_ok": 0,
+      "chat_total": 0
+    },
+    {
+      "players": 16,
+      "slow_agent": true,
+      "seconds": 8.06,
+      "transactions": 2054,
+      "successes": 2054,
+      "qps": 254.7,
+      "trade_p95_ms": 68.647,
+      "trade_p99_ms": 71.632,
+      "world_command_p99_us": 6438,
+      "cpu_one_core_pct": 80.8,
+      "rss_end_mib": 24.9,
+      "chat_ok": 17,
+      "chat_total": 17
+    }
+  ]
+}

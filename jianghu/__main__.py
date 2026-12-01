@@ -152,8 +152,10 @@ def play(godot, build, interpreter, cache, save_dir, env, verify, model, portabl
         command = [godot] if portable else [godot, "--path", str(ROOT / "client")]
         if two_lives:
             command.append("res://two_lives.tscn")
-            partner = command + ["--", f"--port={game_port}", "--profile=" + str(save_dir / "partner.token")]
-            partner_client = stack.enter_context(running(partner, env=env))
+            partner = command + ["--log-file", str(save_dir / "partner.log"), "--", f"--port={game_port}",
+                                 "--profile=" + str(save_dir / "partner.token")]
+            command += ["--log-file", str(save_dir / "player.log")]
+            partner_client = stack.enter_context(running(partner, env=env, stdout=None))
         verify_log = save_dir / "godot.log"
         if portable and verify:
             command += ["--log-file", str(verify_log)]

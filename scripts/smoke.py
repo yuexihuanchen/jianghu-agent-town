@@ -18,9 +18,9 @@ from framing import read_frame, write_frame
 
 
 @contextmanager
-def running(command, *, env=None, console_group=False):
+def running(command, *, env=None, console_group=False, stdout=subprocess.PIPE):
     creationflags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" and console_group else 0
-    with subprocess.Popen(command, stdout=subprocess.PIPE, text=True, encoding="utf-8",
+    with subprocess.Popen(command, stdout=stdout, text=True, encoding="utf-8",
                           env=env, creationflags=creationflags) as process:
         try:
             yield process
