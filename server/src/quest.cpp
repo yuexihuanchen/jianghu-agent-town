@@ -499,7 +499,7 @@ bool adjacent(const std::string& from, const std::string& to) {
 
 }  // namespace
 
-Quest::Quest(const char* path) {
+Quest::Quest(const char* path, std::optional<std::uint32_t> world_seed) {
     sqlite3* handle = nullptr;
     const int result = sqlite3_open(path, &handle);
     database_.reset(handle);
@@ -560,6 +560,14 @@ Quest::Quest(const char* path) {
                     "family INTEGER DEFAULT 0,helped INTEGER DEFAULT 0);");
     execute(handle, "CREATE TABLE IF NOT EXISTS life_position(player INTEGER PRIMARY KEY, tile INTEGER NOT NULL DEFAULT 2,"
                     "revision INTEGER NOT NULL DEFAULT 0);");
+    execute(handle, "CREATE TABLE IF NOT EXISTS life_random(id INTEGER PRIMARY KEY, value INTEGER NOT NULL);"
+                    "CREATE TABLE IF NOT EXISTS life_spar(player INTEGER PRIMARY KEY, stance TEXT NOT NULL);");
+    Statement seed(handle,"INSERT OR IGNORE INTO life_random VALUES(1,?)");
+    std::uint32_t initial_seed = 0;
+    if (world_seed) initial_seed = *world_seed;
+    else sqlite3_randomness(sizeof(initial_seed), &initial_seed);
+    seed.bind(1,initial_seed);
+    seed.write();
     schema.commit();
 }
 
@@ -948,9 +956,15 @@ Json Quest::life(std::int64_t id, std::uint64_t connection, const std::string& r
         std::abs(tile-3)>1) return error("move_closer");
     std::string message;
     bool memory=false;
+    bool won=false;
+    Statement bout(db,"SELECT stance FROM life_spar WHERE player=?");
+    bout.bind(1,id);
+    std::string stance=bout.row() ? bout.text(0) : "";
+    const auto previous_stance=stance;
     if (verb != "look" && input["life"] != generation) return error("stale_life");
     if (verb=="trail" || verb=="courtyard" || verb=="market") {
         if (verb!=scene && verb!="trail" && scene!="trail") return error("use_mountain_trail");
+        if (scene != verb) stance.clear();
         scene=verb;
         tile=2;
     } else if (verb=="left" || verb=="right") {
@@ -971,15 +985,28 @@ Json Quest::life(std::int64_t id, std::uint64_t connection, const std::string& r
                 generation==1 ? "杨过，今日准备往哪里去？" : "小友，今日可有见闻？";
     } else if (verb=="learn" && scene=="courtyard" && (generation==1 || lived>=9*60000)) {
         sword=1; message="师父点拨，你学会一式重阳剑法。";
+    } else if ((verb=="spar" || verb=="duck" || verb=="parry") && scene=="courtyard") {
+        if (std::abs(tile-3)>1) return error("move_closer");
+        if (verb=="spar") {
+            if (!stance.empty()) return error("spar_in_progress");
+            stance = revision%2==0 ? "high" : "low";
+            message = stance=="high" ? "师兄抬剑横扫，试着俯身避过。" : "师兄压低剑尖刺来，试着格开。";
+        } else {
+            if (stance.empty()) return error("spar_required");
+            won = (stance=="high" && verb=="duck") || (stance=="low" && verb=="parry");
+            stance.clear();
+            message = won ? "你接住来招，师兄收剑认输。" : "师兄点到即止，示意你看清起手再试。";
+        }
     } else if (verb=="watch" && scene=="courtyard") {
         memory=fragment!=0; fragment=0;
         message=memory ? "这句口诀竟有些熟悉。你问起收势，师兄重新演示了一遍。" : "你看师兄慢慢演完一式。";
     } else if (verb=="risk" && scene=="trail") {
         if (--hp==0) {
             ++generation; fragment=sword; sword=0; hp=2; lived=0; herbs=0; coins=0; helped=0; scene="courtyard";
-            unsigned char random_family=0;
-            sqlite3_randomness(1,&random_family);
-            family=1+random_family%4;
+            execute(db,"UPDATE life_random SET value=(1664525*value+1013904223)%4294967296 WHERE id=1");
+            Statement roll(db,"SELECT value FROM life_random WHERE id=1");
+            roll.row();
+            family=1+(roll.integer(0)>>30);
             tile=2;
             message="山险断送了此生。你在山下一户人家醒来，又是孩童。";
         } else message="你从险坡滑落受伤，再往前可能丧命。";
@@ -995,6 +1022,12 @@ Json Quest::life(std::int64_t id, std::uint64_t connection, const std::string& r
         update_position.bind(3,id);
         update_position.write();
     }
+    if (stance!=previous_stance) {
+        Statement store(db,"INSERT OR REPLACE INTO life_spar VALUES(?,?)");
+        store.bind(1,id);
+        store.bind(2,stance);
+        store.write();
+    }
     Json peers=Json::array();
     Statement nearby(db,"SELECT a.player,p.display_name,x.tile FROM life_actor a JOIN quest_players p ON p.id=a.player JOIN life_position x ON x.player=a.player WHERE a.scene=? AND a.player!=?");
     nearby.bind(1,scene); nearby.bind(2,id);
@@ -1005,7 +1038,7 @@ Json Quest::life(std::int64_t id, std::uint64_t connection, const std::string& r
     }
     Json result={{"ok",true},{"life",generation},{"age",(generation==1?15:7)+lived/60000},
                  {"year",elapsed/60000},{"scene",scene},{"herbs",herbs},{"coins",coins},{"hp",hp},
-                 {"sword",sword},{"family",family},{"ripe",elapsed>=ripe},{"memory",memory},
+                 {"sword",sword},{"family",family},{"ripe",elapsed>=ripe},{"memory",memory},{"stance",stance},{"won",won},
                  {"peers",peers},{"message",message},{"helped",helped},{"tile",tile},{"revision",revision}};
     if (verb!="look") save_request(db,id,request,"life",input,result);
     tx.commit();

@@ -20,7 +20,7 @@ class RequestControl;
 // Owned by the database worker. All methods run on that worker.
 class Quest {
 public:
-    explicit Quest(const char* path);
+    explicit Quest(const char* path, std::optional<std::uint32_t> world_seed = std::nullopt);
     ~Quest();
 
     Json guest(RequestControl* control = nullptr);

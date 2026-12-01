@@ -5,6 +5,8 @@ const PLACES := {"courtyard":"全真教 · 晨课庭院", "trail":"终南山 · 
 const FAMILIES := ["杨过","林家孩子","陈家孩子","沈家孩子","陆家孩子"]
 var wire := Connection.new()
 var state := {}
+var drawn_tiles := {}
+var target_tiles := {}
 var profile := ""
 var busy := false
 var status := Label.new()
@@ -53,7 +55,12 @@ func verify_coop() -> void:
 		for peer in state.get("peers",[]):
 			if peer.name==other and state.scene=="trail":
 				await get_tree().create_timer(1.0).timeout
-				print("PASS: peer ",other," on trail")
+				await act("pick")
+				await act("look")
+				if state.ripe:
+					get_tree().quit(1)
+					return
+				print("PASS: peer ",other," on trail; herbs=",int(state.herbs))
 				get_tree().quit()
 				return
 		await get_tree().create_timer(0.1).timeout
@@ -85,6 +92,15 @@ func act(verb: String) -> void:
 			return
 		var reply := await wire.request("life", {"verb":verb,"life":int(state.get("life",1))},wire.new_id())
 		if reply.get("ok"):
+			if state.get("scene") != reply.scene or state.get("life") != reply.life:
+				drawn_tiles.clear()
+			target_tiles = {"self": float(reply.tile)}
+			for peer in reply.peers:
+				target_tiles[int(peer.id)] = float(peer.tile)
+			for id in drawn_tiles.keys():
+				if not target_tiles.has(id): drawn_tiles.erase(id)
+			for id in target_tiles:
+				if not drawn_tiles.has(id): drawn_tiles[id] = target_tiles[id]
 			state = reply
 			if verb != "look": story.text = str(reply.message)
 			render_state()
@@ -108,6 +124,12 @@ func render_state() -> void:
 		"trail": options = {"courtyard":"回全真教","market":"下山市集","pick":"采药" if state.ripe else "等待药草再生","risk":"探险坡（损失体力）"}
 		"market": options = {"trail":"回山路","sell":"出售草药","talk":"问候掌柜"}
 		_: options = {"trail":"出山门","learn":"学剑","watch":"观师兄演剑","give":"给师兄送药","talk":"问候师兄"}
+	if place == "courtyard":
+		if str(state.get("stance","")).is_empty():
+			options["spar"] = "邀师兄切磋"
+		else:
+			options["duck"] = "俯身避剑"
+			options["parry"] = "格开剑尖"
 	for key in options:
 		var btn := Button.new()
 		btn.text = options[key]
@@ -130,6 +152,12 @@ func person(x:int,y:int,coat:String) -> void:
 	block(x,y+20,24,20,coat)
 	block(x+4,y+40,6,8,"39352e")
 	block(x+14,y+40,6,8,"39352e")
+
+func _process(delta: float) -> void:
+	for id in target_tiles:
+		if drawn_tiles[id] != target_tiles[id]:
+			drawn_tiles[id] = move_toward(float(drawn_tiles[id]), float(target_tiles[id]), 7.0*delta)
+			queue_redraw()
 
 func _draw() -> void:
 	block(0,0,1440,900,"233531")
@@ -154,11 +182,11 @@ func _draw() -> void:
 			block(x+5,168,170,16,"566464")
 			block(x+68,239,45,79,"4b4038")
 			if place=="market": block(x-8,230,196,16,"a65c45")
-	person(115 + 100*int(state.get("tile",2)),307,"527589")
+	person(115 + roundi(100*float(drawn_tiles.get("self",2))),307,"527589")
 	person(490,300,"8b6548")
 	var peers: Array = state.get("peers",[])
 	for i in range(mini(peers.size(),5)):
-		var x := 115 + 100*int(peers[i].tile)
+		var x := 115 + roundi(100*float(drawn_tiles[int(peers[i].id)]))
 		person(x,343,"956970")
 		var title := str(peers[i].name)
 		draw_string(ThemeDB.fallback_font,Vector2(x-8,341),title if not title.is_empty() else "同游者")

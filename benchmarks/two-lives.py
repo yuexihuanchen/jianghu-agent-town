@@ -47,7 +47,7 @@ def case(binary, players, slow, seconds):
         env = os.environ | {"PYTHONPATH":str(binary.parent/"rpc-python"),"PYTHONDONTWRITEBYTECODE":"1"}
         agent = stack.enter_context(running([sys.executable,"-B",ROOT/"agent/rpc_server.py","--port","0","--delay-ms","350"],env=env))
         port = choose_port()
-        server = stack.enter_context(running([binary,str(port),str(read_agent_port(agent)),db]))
+        server = stack.enter_context(running([binary,str(port),str(read_agent_port(agent)),db,"42"]))
         wait_for_game(server,port)
         peers = [Player(port) for _ in range(players+int(slow))]
         for p in peers:
@@ -96,7 +96,7 @@ if __name__=="__main__":
     parser.add_argument("--seconds",type=int,default=8)
     args=parser.parse_args()
     result=dict(commit=subprocess.check_output(["git","rev-parse","HEAD"],text=True,cwd=ROOT).strip(),
-                platform=platform.platform(),cpu=platform.processor(),cases=[])
+                platform=platform.platform(),cpu=platform.processor(),world_seed=42,cases=[])
     for count in (4,16):
         for slow in (False,True):
             result["cases"].append(case(args.server.resolve(),count,slow,args.seconds))

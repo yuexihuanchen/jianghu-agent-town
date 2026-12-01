@@ -41,7 +41,7 @@ def run(binary, godot):
         db = folder / "world.sqlite3"
         port, agent_port = choose_port(), choose_port()
         with ExitStack() as stack:
-            service = stack.enter_context(running([binary, str(port), str(agent_port), db]))
+            service = stack.enter_context(running([binary, str(port), str(agent_port), db, "42"]))
             wait_for_game(service, port)
             players = [Player(port), Player(port)]
             for player in players:
@@ -60,7 +60,8 @@ def run(binary, godot):
             assert winner.act("trail")["ok"] and winner.act("courtyard")["ok"]
             assert winner.act("learn")["sword"]
             assert winner.act("trail")["ok"] and winner.act("risk")["hp"] == 1
-            assert winner.act("risk")["life"] == 2
+            reborn = winner.act("risk")
+            assert reborn["life"] == 2 and reborn["family"] == 2
             assert not winner.act("learn")["ok"]
             winner.life = 2
             assert winner.act("watch")["memory"]
@@ -95,6 +96,9 @@ def run(binary, godot):
             with closing(sqlite3.connect(db)) as conn:
                 assert age_before == conn.execute("SELECT age_ms FROM life_actor WHERE player=(SELECT id FROM quest_players WHERE session_token=?)",(friend_token,)).fetchone()
             if godot:
+                with closing(sqlite3.connect(db)) as conn:
+                    conn.execute("UPDATE life_world SET ripe=0")
+                    conn.commit()
                 clients = []
                 env = os.environ | {"APPDATA":tmp,"LOCALAPPDATA":tmp,"TEMP":tmp,"TMP":tmp}
                 for number in range(2):
@@ -109,6 +113,7 @@ def run(binary, godot):
                     stack.callback(process.wait)
                     stack.callback(process.terminate)
                     clients.append((process,log))
+                harvests = []
                 for process, log in clients:
                     try:
                         assert process.wait(timeout=90) == 0
@@ -117,6 +122,8 @@ def run(binary, godot):
                         raise RuntimeError(log.read_text(encoding="utf-8") if log.exists() else "No client log") from None
                     output = log.read_text(encoding="utf-8")
                     assert "PASS: peer" in output and "SCRIPT ERROR" not in output, output
+                    harvests.append(next(line.split("herbs=")[1] for line in output.splitlines() if line.startswith("PASS: peer")))
+                assert sorted(harvests) == ["0", "1"], harvests
         with running([binary,str(port),str(agent_port),db]) as service:
             wait_for_game(service,port)
             returned = Player(port,token)

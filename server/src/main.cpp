@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <charconv>
 #include <cstdlib>
 #include <iostream>
 #include <set>
@@ -57,8 +58,8 @@ std::chrono::milliseconds agent_budget() {
 
 class Backend {
 public:
-    Backend(std::uint16_t game_port, std::uint16_t agent_port, const char* database)
-        : quest_(database), agent_(agent_port), rpc_budget_(agent_budget()),
+    Backend(std::uint16_t game_port, std::uint16_t agent_port, const char* database, std::optional<std::uint32_t> seed)
+        : quest_(database,seed), agent_(agent_port), rpc_budget_(agent_budget()),
           reactor_(game_port, std::max(3000ms, 2 * rpc_budget_ + 1000ms),
                    [this](RequestPtr request) { handle(request); }) {}
 
@@ -392,15 +393,24 @@ int wmain(int argc, wchar_t** argv) {
 #else
 int main(int argc, char** argv) {
 #endif
-    if (argc != 4) {
-        std::cerr << "Usage: zhongnan_server GAME_PORT AGENT_PORT DB_PATH\n";
+    if (argc != 4 && argc != 5) {
+        std::cerr << "Usage: zhongnan_server GAME_PORT AGENT_PORT DB_PATH [WORLD_SEED]\n";
         return 2;
     }
     try {
         zhongnan::block_shutdown_signals();
         const auto port = zhongnan::parse_port(utf8_argument(argv[1]));
         const std::string database = utf8_argument(argv[3]);
-        zhongnan::Backend backend(port, zhongnan::parse_port(utf8_argument(argv[2])), database.c_str());
+        std::optional<std::uint32_t> seed;
+        if (argc == 5) {
+            const std::string text = utf8_argument(argv[4]);
+            std::uint32_t value = 0;
+            const auto end = text.data()+text.size();
+            const auto result = std::from_chars(text.data(),end,value);
+            if (result.ec != std::errc{} || result.ptr != end) throw std::runtime_error("invalid world seed");
+            seed = value;
+        }
+        zhongnan::Backend backend(port, zhongnan::parse_port(utf8_argument(argv[2])), database.c_str(), seed);
         std::cout << "Game smoke server on 127.0.0.1:" << port << std::endl;
         backend.run();
     } catch (const std::exception& error) {
