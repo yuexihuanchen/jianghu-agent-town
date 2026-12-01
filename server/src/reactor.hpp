@@ -4,6 +4,7 @@
 #include "work_queue.hpp"
 
 #include <cstdint>
+#include <atomic>
 #include <map>
 #include <memory>
 #include <optional>
@@ -23,6 +24,7 @@ struct Request {
     std::string op;
     std::optional<std::int64_t> player;
     Json input;
+    std::shared_ptr<std::atomic<std::int64_t>> closed_ms;
     std::shared_ptr<RequestControl> control;
 };
 

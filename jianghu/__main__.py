@@ -126,7 +126,7 @@ def model_configuration(env, enabled):
     return supplied
 
 
-def play(godot, build, interpreter, cache, save_dir, env, verify, model, portable=False):
+def play(godot, build, interpreter, cache, save_dir, env, verify, model, portable=False, two_lives=False):
     binary_name = "zhongnan_server.exe" if os.name == "nt" else "zhongnan_server"
     server = build / binary_name
     generated = build / "rpc-python"
@@ -150,6 +150,10 @@ def play(godot, build, interpreter, cache, save_dir, env, verify, model, portabl
         wait_for_game(game, game_port)
         ready(game_port)
         command = [godot] if portable else [godot, "--path", str(ROOT / "client")]
+        if two_lives:
+            command.append("res://two_lives.tscn")
+            partner = command + ["--", f"--port={game_port}", "--profile=" + str(save_dir / "partner.token")]
+            partner_client = stack.enter_context(running(partner, env=env))
         verify_log = save_dir / "godot.log"
         if portable and verify:
             command += ["--log-file", str(verify_log)]
@@ -168,7 +172,7 @@ def play(godot, build, interpreter, cache, save_dir, env, verify, model, portabl
         else:
             with subprocess.Popen(command, env=env) as client:
                 try:
-                    while client.poll() is None:
+                    while client.poll() is None or (two_lives and partner_client.poll() is None):
                         if agent.poll() is not None or game.poll() is not None:
                             raise RuntimeError("游戏服务意外退出。")
                         time.sleep(0.2)
@@ -194,7 +198,12 @@ def main():
     parser.add_argument("--skip-build", action="store_true", help="复用前次构建")
     parser.add_argument("--model", action="store_true", help="启用真实模型，由终端输入设置")
     parser.add_argument("--verify", action="store_true", help="临时存档跑端到端验收，退出后自动清理")
+    parser.add_argument("--two-lives", action="store_true", help="开启两世人生共享世界并打开两个玩家窗口")
     options = parser.parse_args()
+    if options.two_lives and (options.portable or options.verify):
+        parser.error("--two-lives 使用源码客户端独立启动")
+    if options.two_lives:
+        options.save_dir = options.save_dir / "two-lives"
     if options.model and options.verify:
         parser.error("--verify 使用离线模式，不能和 --model 同时使用")
     cache = ROOT / ".local/play"
@@ -227,7 +236,7 @@ def main():
                                   env=env, capture_output=True, timeout=120)
         if imported.returncode or b"SCRIPT ERROR:" in imported.stderr:
             raise RuntimeError(imported.stderr.decode("utf-8", errors="replace") or "Godot 素材导入失败。")
-    play(godot, build, interpreter, cache, options.save_dir.resolve(), env, options.verify, model)
+    play(godot, build, interpreter, cache, options.save_dir.resolve(), env, options.verify, model, two_lives=options.two_lives)
 
 
 if __name__ == "__main__":

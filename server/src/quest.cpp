@@ -552,6 +552,12 @@ Quest::Quest(const char* path) {
                         "event TEXT NOT NULL, PRIMARY KEY(player,event)) WITHOUT ROWID;"
                         "PRAGMA user_version = 4;");
     }
+    execute(handle, "CREATE TABLE IF NOT EXISTS life_world(id INTEGER PRIMARY KEY,elapsed INTEGER NOT NULL,ripe INTEGER NOT NULL);"
+                    "INSERT OR IGNORE INTO life_world VALUES(1,0,0);"
+                    "CREATE TABLE IF NOT EXISTS life_actor(player INTEGER PRIMARY KEY, life INTEGER DEFAULT 1,"
+                    "age_ms INTEGER DEFAULT 0, scene TEXT DEFAULT 'courtyard', herbs INTEGER DEFAULT 0,"
+                    "coins INTEGER DEFAULT 0,hp INTEGER DEFAULT 2,sword INTEGER DEFAULT 0,fragment INTEGER DEFAULT 0,"
+                    "family INTEGER DEFAULT 0,helped INTEGER DEFAULT 0);");
     schema.commit();
 }
 
@@ -883,6 +889,108 @@ Json Quest::finish_chat(std::int64_t id, const std::string& request, const Json&
     result["degraded"] = *degraded;
     save_chat(database_.get(), id, request, input, result);
     transaction.commit();
+    return result;
+}
+
+Json Quest::life(std::int64_t id, std::uint64_t connection, const std::string& request,
+                 const Json& input, RequestControl* control, std::shared_ptr<std::atomic<std::int64_t>> closed) {
+    auto* db = database_.get();
+    const auto started = Clock::now();
+    const auto verb = string_field(input, "verb");
+    if (input.size() != 2 || !input.contains("life") || !input["life"].is_number_integer())
+        return error("invalid_request");
+    Transaction tx(db);
+    if (!admit(control)) return error("request_timeout");
+    if (verb != "look") {
+        if (auto prior = replay(id, request, "life", input)) return *prior;
+    }
+    Statement create(db, "INSERT OR IGNORE INTO life_actor(player) VALUES(?)");
+    create.bind(1,id);
+    create.write();
+    const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count();
+    std::int64_t active_until = world_seen_;
+    std::vector<std::int64_t> departed;
+    for (const auto& [player, presence] : life_presence_) {
+        const auto ended = presence.closed ? presence.closed->load() : 0;
+        const auto until = ended ? std::min<std::int64_t>(ended,now) : now;
+        active_until = std::max(active_until,until);
+        if (ended || player==id) {
+            Statement age(db,"UPDATE life_actor SET age_ms=age_ms+? WHERE player=?");
+            age.bind(1,std::max<std::int64_t>(0,until-presence.seen));
+            age.bind(2,player);
+            age.write();
+        }
+        if (ended) departed.push_back(player);
+    }
+    auto old = life_presence_.find(id);
+    if (old != life_presence_.end() && old->second.connection > connection)
+        return error("session_superseded");
+    Statement clock(db,"UPDATE life_world SET elapsed=elapsed+? WHERE id=1");
+    clock.bind(1,active_until-world_seen_);
+    clock.write();
+    Statement actor(db,"SELECT life,age_ms,scene,herbs,coins,hp,sword,fragment,family,helped,elapsed,ripe FROM life_actor,life_world WHERE player=?");
+    actor.bind(1,id);
+    if (!actor.row()) return error("invalid_session");
+    auto generation=actor.integer(0), lived=actor.integer(1), herbs=actor.integer(3), coins=actor.integer(4);
+    auto hp=actor.integer(5), sword=actor.integer(6), fragment=actor.integer(7), family=actor.integer(8), helped=actor.integer(9);
+    auto elapsed=actor.integer(10), ripe=actor.integer(11);
+    auto scene=actor.text(2);
+    std::string message;
+    bool memory=false;
+    if (verb != "look" && input["life"] != generation) return error("stale_life");
+    if (verb=="trail" || verb=="courtyard" || verb=="market") {
+        if (verb!=scene && verb!="trail" && scene!="trail") return error("use_mountain_trail");
+        scene=verb;
+    } else if (verb=="pick" && scene=="trail" && elapsed>=ripe) {
+        ++herbs;
+        ripe=elapsed+30000;
+        Statement crop(db,"UPDATE life_world SET ripe=? WHERE id=1");
+        crop.bind(1,ripe);
+        crop.write();
+        message="采得一株药草。";
+    } else if (verb=="sell" && scene=="market" && herbs>0) {
+        --herbs; coins+=3; message="掌柜付了三枚铜钱。";
+    } else if (verb=="give" && scene=="courtyard" && herbs>0) {
+        --herbs; ++helped; message="师兄收下药草，记住了你的恩情。";
+    } else if (verb=="talk") {
+        message=scene=="courtyard" && helped ? "师兄：上次是你替我送来的药，多谢。" :
+                generation==1 ? "杨过，今日准备往哪里去？" : "小友，今日可有见闻？";
+    } else if (verb=="learn" && scene=="courtyard" && (generation==1 || lived>=9*60000)) {
+        sword=1; message="师父点拨，你学会一式重阳剑法。";
+    } else if (verb=="watch" && scene=="courtyard") {
+        memory=fragment!=0; fragment=0;
+        message=memory ? "这句口诀竟有些熟悉。你问起收势，师兄重新演示了一遍。" : "你看师兄慢慢演完一式。";
+    } else if (verb=="risk" && scene=="trail") {
+        if (--hp==0) {
+            ++generation; fragment=sword; sword=0; hp=2; lived=0; herbs=0; coins=0; helped=0; scene="courtyard";
+            unsigned char random_family=0;
+            sqlite3_randomness(1,&random_family);
+            family=1+random_family%4;
+            message="山险断送了此生。你在山下一户人家醒来，又是孩童。";
+        } else message="你从险坡滑落受伤，再往前可能丧命。";
+    } else if (verb!="look") return error("life_action_unavailable");
+    Statement save(db,"UPDATE life_actor SET life=?,age_ms=?,scene=?,herbs=?,coins=?,hp=?,sword=?,fragment=?,family=?,helped=? WHERE player=?");
+    save.bind(1,generation); save.bind(2,lived); save.bind(3,scene); save.bind(4,herbs); save.bind(5,coins);
+    save.bind(6,hp); save.bind(7,sword); save.bind(8,fragment); save.bind(9,family); save.bind(10,helped);
+    save.bind(11,id); save.write();
+    Json peers=Json::array();
+    Statement nearby(db,"SELECT a.player,p.display_name FROM life_actor a JOIN quest_players p ON p.id=a.player WHERE a.scene=? AND a.player!=?");
+    nearby.bind(1,scene); nearby.bind(2,id);
+    while (nearby.row()) {
+        auto peer=life_presence_.find(nearby.integer(0));
+        if (peer!=life_presence_.end() && (!peer->second.closed || !peer->second.closed->load()))
+            peers.push_back({{"id",nearby.integer(0)},{"name",nearby.text(1)}});
+    }
+    Json result={{"ok",true},{"life",generation},{"age",(generation==1?15:7)+lived/60000},
+                 {"year",elapsed/60000},{"scene",scene},{"herbs",herbs},{"coins",coins},{"hp",hp},
+                 {"sword",sword},{"family",family},{"ripe",elapsed>=ripe},{"memory",memory},
+                 {"peers",peers},{"message",message},{"helped",helped}};
+    if (verb!="look") save_request(db,id,request,"life",input,result);
+    tx.commit();
+    world_seen_=now;
+    for (auto player : departed) life_presence_.erase(player);
+    life_presence_.insert_or_assign(id,Presence{connection,now,std::move(closed)});
+    result["world_step_us"] = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-started).count();
     return result;
 }
 

@@ -48,6 +48,7 @@ Json success() { return {{"ok", true}}; }
 
 struct Reactor::Impl {
     struct Connection {
+        std::shared_ptr<std::atomic<std::int64_t>> closed_ms = std::make_shared<std::atomic<std::int64_t>>(0);
         std::string input;
         std::string output;
         std::size_t sent = 0;
@@ -74,6 +75,7 @@ struct Reactor::Impl {
         auto found = connections.find(key);
         if (found == connections.end()) return;
         auto& connection = found->second;
+        connection.closed_ms->store(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count());
         for (const auto& entry : connection.pending) entry.second->control->cancel();
         timers.erase({connection.alarm, key});
         io->close(key);
@@ -135,12 +137,12 @@ struct Reactor::Impl {
             send_response(key, std::move(response));
             return;
         }
-        const auto budget = op == "chat" ? chat_timeout : request_timeout;
+        const auto budget = (op == "chat" || op == "life_chat") ? chat_timeout : request_timeout;
         message.erase("id");
         message.erase("op");
         auto request = std::make_shared<const Request>(Request{
             key, std::move(id), std::move(op), connection.player,
-            std::move(message), std::make_shared<RequestControl>(Clock::now() + budget)});
+            std::move(message), connection.closed_ms, std::make_shared<RequestControl>(Clock::now() + budget)});
         connection.pending.emplace(request->id, request);
         connection.opening_session = request->op == "guest";
         arm(key, connection);

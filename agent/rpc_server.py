@@ -47,6 +47,11 @@ def decide(turn):
     if turn.npc == "probe":
         return {"reply": "山门通信正常。"}
 
+    if turn.quest_state in ("少年杨过", "当地孩童"):
+        witness = next((line.partition("：")[2] for line in reversed(turn.history)
+                        if line.startswith("我亲历或获报的事：")), "")
+        return {"reply": witness or "今日初见，愿闻其详。"}
+
     if turn.npc in JOURNEY_NPCS:
         event = next((line.partition("：")[2] for line in reversed(turn.history)
                       if line.startswith("我亲历或获报的事：")), "")

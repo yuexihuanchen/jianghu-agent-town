@@ -1,0 +1,122 @@
+"""Run the shared-world acceptance against a temporary database and two Godot clients."""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, closing
+import os
+from pathlib import Path
+import socket
+import sqlite3
+import subprocess
+import tempfile
+import time
+from uuid import uuid4
+
+from smoke import ROOT, choose_port, read_frame, write_frame, running, wait_for_game
+
+
+class Player:
+    def __init__(self, port, token=None):
+        self.socket = socket.create_connection(("127.0.0.1", port), timeout=6)
+        reply = self.send("guest", **({"token": token} if token else {}))
+        self.token = reply["token"]
+        self.life = 1
+
+    def send(self, op, key=None, **fields):
+        write_frame(self.socket, {"op": op, "id": key or uuid4().hex, **fields})
+        return read_frame(self.socket)
+
+    def act(self, verb, key=None):
+        return self.send("life", key, verb=verb, life=self.life)
+
+    def close(self):
+        self.socket.close()
+
+
+def run(binary, godot):
+    cache = ROOT / "build/life"
+    cache.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=cache) as tmp:
+        folder = Path(tmp)
+        db = folder / "world.sqlite3"
+        port, agent_port = choose_port(), choose_port()
+        with ExitStack() as stack:
+            service = stack.enter_context(running([binary, str(port), str(agent_port), db]))
+            wait_for_game(service, port)
+            players = [Player(port), Player(port)]
+            for player in players:
+                stack.callback(player.close)
+                assert player.act("trail")["ok"]
+            with ThreadPoolExecutor(2) as pool:
+                results = list(pool.map(lambda p: p.act("pick","harvest"), players))
+            assert sum(r["ok"] for r in results) == 1
+            winner = players[0] if results[0]["ok"] else players[1]
+            friend = next(p for p in players if p is not winner)
+            assert winner.act("pick","harvest")["herbs"] == 1
+            assert friend.act("look")["ripe"] is False
+            assert winner.act("market")["ok"] and winner.act("sell")["coins"] == 3
+            assert winner.act("trail")["ok"] and winner.act("courtyard")["ok"]
+            assert winner.act("learn")["sword"]
+            assert winner.act("trail")["ok"] and winner.act("risk")["hp"] == 1
+            assert winner.act("risk")["life"] == 2
+            assert not winner.act("learn")["ok"]
+            winner.life = 2
+            assert winner.act("watch")["memory"]
+            assert not winner.act("watch")["memory"]
+            token = winner.token
+            reply = winner.send("life_chat", message="你还记得我吗？", life=2)
+            assert reply["ok"] and reply["degraded"]
+            friend_token = friend.token
+            friend.close()
+            time.sleep(0.15)
+            winner.act("look")
+            with closing(sqlite3.connect(db)) as conn:
+                age_before = conn.execute("SELECT age_ms FROM life_actor WHERE player=(SELECT id FROM quest_players WHERE session_token=?)",(friend_token,)).fetchone()
+            time.sleep(1.1)
+            winner.act("look")
+            returned = Player(port, friend_token)
+            stack.callback(returned.close)
+            assert returned.act("look")["life"] == 1
+            with closing(sqlite3.connect(db)) as conn:
+                assert age_before == conn.execute("SELECT age_ms FROM life_actor WHERE player=(SELECT id FROM quest_players WHERE session_token=?)",(friend_token,)).fetchone()
+            if godot:
+                clients = []
+                env = os.environ | {"APPDATA":tmp,"LOCALAPPDATA":tmp,"TEMP":tmp,"TMP":tmp}
+                for number in range(2):
+                    log = folder / f"client-{number}.log"
+                    command = [godot,"--headless","--max-fps","60","--verbose","--path",ROOT / "client","--log-file",log,
+                               "res://two_lives.tscn","--",f"--port={port}",
+                               "--profile=" + str(folder / f"guest-{number}"),"--verify-peer"]
+                    stream = stack.enter_context((folder / f"console-{number}.txt").open("w",encoding="utf-8"))
+                    if number == 0:
+                        command.append("--first")
+                    process = subprocess.Popen(command, env=env, stdout=stream, stderr=stream)
+                    stack.callback(process.wait)
+                    stack.callback(process.terminate)
+                    clients.append((process,log))
+                for process, log in clients:
+                    try:
+                        assert process.wait(timeout=90) == 0
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        raise RuntimeError(log.read_text(encoding="utf-8") if log.exists() else "No client log") from None
+                    output = log.read_text(encoding="utf-8")
+                    assert "PASS: peer" in output and "SCRIPT ERROR" not in output, output
+        with running([binary,str(port),str(agent_port),db]) as service:
+            wait_for_game(service,port)
+            returned = Player(port,token)
+            try:
+                snapshot = returned.act("look")
+                assert snapshot["life"] == 2 and snapshot["age"] == 7
+                returned.life = 2
+                assert not returned.act("watch")["memory"]
+            finally:
+                returned.close()
+    print("PASS: concurrent harvest, replay, trade, two lives, fragment, offline age, RPC fallback and restart")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("server", type=Path)
+    parser.add_argument("--godot", type=Path)
+    args = parser.parse_args()
+    run(args.server.resolve(), args.godot.resolve() if args.godot else None)

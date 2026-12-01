@@ -265,11 +265,62 @@ private:
         });
     }
 
+    void life_chat(const RequestPtr& request) {
+        const auto message = field(request->input, "message", 240);
+        if (!message || request->input.size() != 2 || !request->input.contains("life") ||
+            !request->input["life"].is_number_integer()) {
+            reactor_.finish(*request, error("invalid_request"));
+            return;
+        }
+        auto snapshot = [this, request] {
+            return quest_.life(*request->player, request->connection, request->id,
+Json{{"verb","look"},{"life",request->input["life"]}}, nullptr,request->closed_ms);
+        };
+        enqueue(db_, request, snapshot, [this, request, message, snapshot](std::optional<Json> before, const char* failure) {
+            if (!before || !before->value("ok",false) || before->at("life") != request->input["life"]) {
+                reactor_.finish(*request, error(before ? "stale_life" : failure));
+                return;
+            }
+            AgentTurn turn;
+            turn.request_id=request->id;
+            const auto scene=before->at("scene");
+            turn.npc=scene=="market" ? "merchant" : "instructor";
+            turn.message=*message;
+            turn.quest_state=before->at("life")==1 ? "少年杨过" : "当地孩童";
+            const std::string fact=scene=="market" && before->at("coins")>0 ? "我见过这位客人售药。" :
+                scene=="courtyard" && before->value("helped",0)>0 ? "我记得这位客人给师兄送药。" : "尚无交往记录。";
+            turn.history.push_back("我亲历或获报的事："+turn.quest_state+"。"+fact);
+            enqueue(rpc_,request,[this,request,turn]{return decide(*request,turn);},
+                [this,request,snapshot,scene,fact,before](std::optional<AgentDecision> decision,const char*) {
+                    const bool used=decision && decision->kind==AgentDecision::Kind::reply;
+                    const auto text=used ? decision->reply : fact;
+                    database(request,[request,snapshot,scene,text,used,before] {
+                        const auto current=snapshot();
+                        if (!current.value("ok",false) || current.at("life")!=request->input["life"] || current.at("scene")!=scene ||
+                            current.at("helped")!=before->at("helped") || current.at("coins")!=before->at("coins"))
+                            return reply(error("stale_life"));
+                        return reply(Json{{"ok",true},{"message",text},{"degraded",!used}});
+                    });
+                });
+        });
+    }
+
     void handle(const RequestPtr& request) {
         if (request->op == "ping") return probe(request);
         if (request->op == "guest") return open_session(request);
         if (!request->player) {
             reactor_.finish(*request, error("session_required"));
+            return;
+        }
+        if (request->op == "life_chat") {
+            life_chat(request);
+            return;
+        }
+        if (request->op == "life") {
+            database(request, [this, request] {
+                return reply(quest_.life(*request->player, request->connection, request->id,
+                                         request->input, request->control.get(), request->closed_ms));
+            });
             return;
         }
         if (request->op == "chat") return start_chat(request);
