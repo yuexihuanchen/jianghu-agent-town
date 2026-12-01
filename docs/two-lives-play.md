@@ -22,6 +22,8 @@ python -m jianghu --two-lives --skip-build --runtime-python ..\..\.local\portabl
 
 ## 验证与测量
 
+创建测试世界时可向服务端传第四个参数 `WORLD_SEED`。例如种子 `42` 的首次重生落在陈家。已有世界从存档继续使用自身随机状态。固定种子版测试两台客户端同抢一株草药，并检查各自背包合计为一株。最新[固定种子测量结果](../benchmarks/runs/two-lives-seeded-windows.json)包含对应提交与四组负载。
+
 `scripts/two-lives-e2e.py` 使用临时 SQLite 世界，支持通过 `--godot` 指定客户端，运行两个独立化名角色的山路互认测试。`scripts/two-lives-smoke.cpp` 验证核心规则。已有服务端回归测试继续使用 CTest。
 
 `benchmarks/two-lives.py` 在独立数据库预置药材，测量市集连续售药。每个交易客户端等上一笔完成后立即发下一笔。慢对话对照组另开一个客户端，Mock Agent 配置 350 ms 延迟。测试不连接外部模型。服务端处理时间从一条世界命令进入数据库工作线程计时至提交及状态更新，交易延迟从客户端发送到收到确认。CPU 按一个逻辑核心计算，内存记录测量结束时的工作集。
