@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import time
 from uuid import uuid4
+import sys
 
 from smoke import ROOT, choose_port, read_frame, write_frame, running, wait_for_game
 
@@ -53,6 +54,8 @@ def run(binary, godot):
             friend = next(p for p in players if p is not winner)
             assert winner.act("pick","harvest")["herbs"] == 1
             assert friend.act("look")["ripe"] is False
+            assert friend.act("left")["tile"] == 1
+            assert friend.act("pick")["error"] == "move_closer"
             assert winner.act("market")["ok"] and winner.act("sell")["coins"] == 3
             assert winner.act("trail")["ok"] and winner.act("courtyard")["ok"]
             assert winner.act("learn")["sword"]
@@ -65,6 +68,19 @@ def run(binary, godot):
             token = winner.token
             reply = winner.send("life_chat", message="你还记得我吗？", life=2)
             assert reply["ok"] and reply["degraded"]
+            env = os.environ | {"PYTHONPATH":str(binary.parent / "rpc-python"),"PYTHONDONTWRITEBYTECODE":"1"}
+            mock = stack.enter_context(running([sys.executable,"-B",ROOT/"agent/rpc_server.py",
+                                               "--port",str(agent_port),"--delay-ms","350"],env=env))
+            assert int(mock.stdout.readline()) == agent_port
+            time.sleep(1.2)
+            observed = winner.send("life_chat",message="记得我吗？",life=2)
+            assert observed["ok"] and not observed["degraded"] and "孩童" in observed["message"], observed
+            write_frame(winner.socket,{"id":"delayed","op":"life_chat","message":"还记得吗？","life":2})
+            time.sleep(0.1)
+            write_frame(winner.socket,{"id":"move","op":"life","verb":"trail","life":2})
+            answers = [read_frame(winner.socket),read_frame(winner.socket)]
+            assert next(r for r in answers if r["id"]=="delayed").get("error")=="stale_life", answers
+            assert friend.act("right")["ok"]
             friend_token = friend.token
             friend.close()
             time.sleep(0.15)
@@ -108,6 +124,7 @@ def run(binary, godot):
                 snapshot = returned.act("look")
                 assert snapshot["life"] == 2 and snapshot["age"] == 7
                 returned.life = 2
+                assert returned.act("courtyard")["ok"]
                 assert not returned.act("watch")["memory"]
             finally:
                 returned.close()

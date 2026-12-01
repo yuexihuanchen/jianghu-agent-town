@@ -274,7 +274,7 @@ private:
         }
         auto snapshot = [this, request] {
             return quest_.life(*request->player, request->connection, request->id,
-Json{{"verb","look"},{"life",request->input["life"]}}, nullptr,request->closed_ms);
+                               Json{{"verb","look"},{"life",request->input["life"]}}, nullptr,request->closed_ms);
         };
         enqueue(db_, request, snapshot, [this, request, message, snapshot](std::optional<Json> before, const char* failure) {
             if (!before || !before->value("ok",false) || before->at("life") != request->input["life"]) {
@@ -297,7 +297,7 @@ Json{{"verb","look"},{"life",request->input["life"]}}, nullptr,request->closed_m
                     database(request,[request,snapshot,scene,text,used,before] {
                         const auto current=snapshot();
                         if (!current.value("ok",false) || current.at("life")!=request->input["life"] || current.at("scene")!=scene ||
-                            current.at("helped")!=before->at("helped") || current.at("coins")!=before->at("coins"))
+                            current.at("revision")!=before->at("revision"))
                             return reply(error("stale_life"));
                         return reply(Json{{"ok",true},{"message",text},{"degraded",!used}});
                     });

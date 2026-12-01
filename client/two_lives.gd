@@ -26,6 +26,7 @@ func _ready() -> void:
 	panel.position = Vector2(30, 475)
 	panel.size.x = 820
 	panel.add_child(status)
+	story.text = "方向键左右走动，靠近场景中央互动。"
 	panel.add_child(story)
 	panel.add_child(choices)
 	alias.placeholder_text = "江湖化名（回车保存）"
@@ -88,7 +89,7 @@ func act(verb: String) -> void:
 			if verb != "look": story.text = str(reply.message)
 			render_state()
 		else:
-			story.text = "眼下无法这样做，请查看地点、药圃和行囊。"
+			story.text = "靠近中央的药圃或人物再试。" if reply.get("error") == "move_closer" else "眼下无法这样做，请查看地点、药圃和行囊。"
 			if "--verify-peer" in OS.get_cmdline_user_args(): print("snapshot failure: ",reply.get("error"))
 	else:
 		status.text = "正在重新连接世界…"
@@ -114,6 +115,11 @@ func render_state() -> void:
 		btn.pressed.connect(act.bind(key))
 		choices.add_child(btn)
 	queue_redraw()
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if alias.has_focus() or not event.is_pressed() or busy: return
+	if event.is_action("ui_left"): act("left")
+	elif event.is_action("ui_right"): act("right")
 
 func block(x:int,y:int,w:int,h:int,c:String) -> void:
 	draw_rect(Rect2(x,y,w,h),Color(c))
@@ -148,11 +154,11 @@ func _draw() -> void:
 			block(x+5,168,170,16,"566464")
 			block(x+68,239,45,79,"4b4038")
 			if place=="market": block(x-8,230,196,16,"a65c45")
-	person(315,307,"527589")
+	person(115 + 100*int(state.get("tile",2)),307,"527589")
 	person(490,300,"8b6548")
 	var peers: Array = state.get("peers",[])
 	for i in range(mini(peers.size(),5)):
-		var x := 365 + i*60
+		var x := 115 + 100*int(peers[i].tile)
 		person(x,343,"956970")
 		var title := str(peers[i].name)
 		draw_string(ThemeDB.fallback_font,Vector2(x-8,341),title if not title.is_empty() else "同游者")

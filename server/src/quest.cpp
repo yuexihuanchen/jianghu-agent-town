@@ -558,6 +558,8 @@ Quest::Quest(const char* path) {
                     "age_ms INTEGER DEFAULT 0, scene TEXT DEFAULT 'courtyard', herbs INTEGER DEFAULT 0,"
                     "coins INTEGER DEFAULT 0,hp INTEGER DEFAULT 2,sword INTEGER DEFAULT 0,fragment INTEGER DEFAULT 0,"
                     "family INTEGER DEFAULT 0,helped INTEGER DEFAULT 0);");
+    execute(handle, "CREATE TABLE IF NOT EXISTS life_position(player INTEGER PRIMARY KEY, tile INTEGER NOT NULL DEFAULT 2,"
+                    "revision INTEGER NOT NULL DEFAULT 0);");
     schema.commit();
 }
 
@@ -935,12 +937,24 @@ Json Quest::life(std::int64_t id, std::uint64_t connection, const std::string& r
     auto hp=actor.integer(5), sword=actor.integer(6), fragment=actor.integer(7), family=actor.integer(8), helped=actor.integer(9);
     auto elapsed=actor.integer(10), ripe=actor.integer(11);
     auto scene=actor.text(2);
+    Statement position(db,"INSERT OR IGNORE INTO life_position(player) VALUES(?)");
+    position.bind(1,id);
+    position.write();
+    Statement read_position(db,"SELECT tile,revision FROM life_position WHERE player=?");
+    read_position.bind(1,id);
+    read_position.row();
+    auto tile=read_position.integer(0), revision=read_position.integer(1);
+    if ((verb=="pick" || verb=="sell" || verb=="learn" || verb=="give" || verb=="watch" || verb=="risk") &&
+        std::abs(tile-3)>1) return error("move_closer");
     std::string message;
     bool memory=false;
     if (verb != "look" && input["life"] != generation) return error("stale_life");
     if (verb=="trail" || verb=="courtyard" || verb=="market") {
         if (verb!=scene && verb!="trail" && scene!="trail") return error("use_mountain_trail");
         scene=verb;
+        tile=2;
+    } else if (verb=="left" || verb=="right") {
+        tile=std::clamp<std::int64_t>(tile+(verb=="left" ? -1 : 1),0,6);
     } else if (verb=="pick" && scene=="trail" && elapsed>=ripe) {
         ++herbs;
         ripe=elapsed+30000;
@@ -966,6 +980,7 @@ Json Quest::life(std::int64_t id, std::uint64_t connection, const std::string& r
             unsigned char random_family=0;
             sqlite3_randomness(1,&random_family);
             family=1+random_family%4;
+            tile=2;
             message="山险断送了此生。你在山下一户人家醒来，又是孩童。";
         } else message="你从险坡滑落受伤，再往前可能丧命。";
     } else if (verb!="look") return error("life_action_unavailable");
@@ -973,18 +988,25 @@ Json Quest::life(std::int64_t id, std::uint64_t connection, const std::string& r
     save.bind(1,generation); save.bind(2,lived); save.bind(3,scene); save.bind(4,herbs); save.bind(5,coins);
     save.bind(6,hp); save.bind(7,sword); save.bind(8,fragment); save.bind(9,family); save.bind(10,helped);
     save.bind(11,id); save.write();
+    if (verb!="look") {
+        Statement update_position(db,"UPDATE life_position SET tile=?,revision=? WHERE player=?");
+        update_position.bind(1,tile);
+        update_position.bind(2,++revision);
+        update_position.bind(3,id);
+        update_position.write();
+    }
     Json peers=Json::array();
-    Statement nearby(db,"SELECT a.player,p.display_name FROM life_actor a JOIN quest_players p ON p.id=a.player WHERE a.scene=? AND a.player!=?");
+    Statement nearby(db,"SELECT a.player,p.display_name,x.tile FROM life_actor a JOIN quest_players p ON p.id=a.player JOIN life_position x ON x.player=a.player WHERE a.scene=? AND a.player!=?");
     nearby.bind(1,scene); nearby.bind(2,id);
     while (nearby.row()) {
         auto peer=life_presence_.find(nearby.integer(0));
         if (peer!=life_presence_.end() && (!peer->second.closed || !peer->second.closed->load()))
-            peers.push_back({{"id",nearby.integer(0)},{"name",nearby.text(1)}});
+            peers.push_back({{"id",nearby.integer(0)},{"name",nearby.text(1)},{"tile",nearby.integer(2)}});
     }
     Json result={{"ok",true},{"life",generation},{"age",(generation==1?15:7)+lived/60000},
                  {"year",elapsed/60000},{"scene",scene},{"herbs",herbs},{"coins",coins},{"hp",hp},
                  {"sword",sword},{"family",family},{"ripe",elapsed>=ripe},{"memory",memory},
-                 {"peers",peers},{"message",message},{"helped",helped}};
+                 {"peers",peers},{"message",message},{"helped",helped},{"tile",tile},{"revision",revision}};
     if (verb!="look") save_request(db,id,request,"life",input,result);
     tx.commit();
     world_seen_=now;
