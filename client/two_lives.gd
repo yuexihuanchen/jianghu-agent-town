@@ -14,6 +14,7 @@ var busy := false
 var status := Label.new()
 var story := Label.new()
 const Actor = preload("res://courtyard_actor.gd")
+const CharacterCard = preload("res://character_card.gd")
 const TrailArt = preload("res://trail_art.gd")
 const Journeys = preload("res://journeys.gd")
 const MAPS := {
@@ -68,6 +69,7 @@ var dialogue_speaker := Label.new()
 var dialogue_scroll := ScrollContainer.new()
 var dialogue_hint := Label.new()
 var reading_dialogue := false
+var character_card := CharacterCard.new()
 var chapter_title := Label.new()
 var poll := Timer.new()
 var alias := LineEdit.new()
@@ -95,6 +97,8 @@ func _ready() -> void:
 	status.add_theme_font_size_override("font_size",20)
 	add_child(status)
 	setup_dialogue()
+	add_child(character_card)
+	character_card.layout.scale = scale
 	alias.position = Vector2(515,700)
 	alias.size.x = 410
 	alias.placeholder_text = "江湖化名（回车保存）"
@@ -181,6 +185,20 @@ func verify_journeys() -> bool:
 
 func verify_village() -> bool:
 	await verify_walk_to(3)
+	await get_tree().process_frame
+	var seller = actor_nodes.get("merchant")
+	if seller == null: return false
+	var click := InputEventMouseButton.new()
+	click.button_index = MOUSE_BUTTON_LEFT
+	click.pressed = true
+	click.position = get_global_transform_with_canvas() * (seller.position + Vector2(0,-45))
+	_unhandled_input(click)
+	if not character_card.visible or character_card.card_name.text != "行商": return false
+	if character_card.portrait.texture == null or character_card.strength.text != "平民": return false
+	await verify_key(KEY_RIGHT)
+	if int(state.tile) != 3: return false
+	await verify_key(KEY_ESCAPE)
+	if character_card.visible: return false
 	await verify_key(KEY_DOWN)
 	await verify_key(KEY_E)
 	if not reading_dialogue or not dialogue_panel.visible or story.text.is_empty(): return false
@@ -269,6 +287,7 @@ func act(verb: String) -> void:
 func fit_stage() -> void:
 	scale = get_viewport_rect().size / Vector2(1440,900)
 	dialogue_root.scale = scale
+	character_card.layout.scale = scale
 
 func setup_dialogue() -> void:
 	var overlay := CanvasLayer.new()
@@ -362,6 +381,10 @@ func render_state() -> void:
 
 func _unhandled_key_input(event: InputEvent) -> void:
 	if not event is InputEventKey or not event.pressed: return
+	if character_card.visible:
+		if event.keycode == KEY_ESCAPE: character_card.hide()
+		get_viewport().set_input_as_handled()
+		return
 	if reading_dialogue:
 		if (event.keycode in [KEY_E,KEY_ENTER,KEY_ESCAPE,KEY_SPACE]) and not event.echo:
 			reading_dialogue = false
@@ -384,6 +407,36 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		queue_redraw()
 	elif not actions.is_empty() and (event.keycode == KEY_E or event.keycode == KEY_ENTER) and not event.echo:
 		act(actions[selection % actions.size()][0])
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not event is InputEventMouseButton or not event.pressed or event.button_index != MOUSE_BUTTON_LEFT:
+		return
+	if character_card.visible or reading_dialogue or alias.has_focus() or busy or state.is_empty(): return
+	var point: Vector2 = get_global_transform_with_canvas().affine_inverse() * event.position
+	var picked = null
+	for id in actor_nodes:
+		var actor = actor_nodes[id]
+		if actor.portrait_contains(point) and (picked == null or actor.z_index > actor_nodes[picked].z_index):
+			picked = id
+	if picked == null: return
+	var appearance: String = actor_nodes[picked].role
+	var profile = CharacterCard.PEOPLE.get(appearance,[])
+	if picked == "self":
+		var practiced := bool(state.get("sword",false))
+		var name := "少年杨过" if int(state.life)==1 else str(HOUSEHOLDS[int(state.family)-1])+"子弟"
+		var details := "你的第 %d 世，今年 %d 岁。可以在终南山寻找师承，也可以下山谋生。" % [int(state.life),int(state.age)]
+		profile = [name,"玩家 · 此世身份",details,"重阳剑法（一式）" if practiced else "尚未习武","",
+			"%s · 体力 %d/2" % ["初学" if practiced else "未入门",int(state.hp)]]
+	elif str(picked).begins_with("peer_"):
+		var name := "同游者"
+		for peer in state.peers:
+			if picked == "peer_%d" % int(peer.id) and not str(peer.name).is_empty():
+				name = str(peer.name)
+				break
+		profile = [name,"在线玩家","与你同游终南山。","未公开","未公开","未公开"]
+	if not profile.is_empty():
+		character_card.show_person(appearance,profile)
+		get_viewport().set_input_as_handled()
 
 func route_position(route: Array, tile: float) -> Vector2:
 	var from := floori(tile)

@@ -11,6 +11,7 @@ const ROLES := {
 	"porter": Vector2i(0,4), "boatman": Vector2i(1,4), "valley_guest": Vector2i(2,4), "visitor": Vector2i(3,4),
 	"traveller": Vector2i(3,4),
 }
+static var hit_image: Image
 
 var wooden_sword := false
 var role := "player"
@@ -27,6 +28,16 @@ var previous_action := "idle"
 
 func _ready() -> void:
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+
+
+func portrait_contains(world_point: Vector2) -> bool:
+	var point := (world_point - position) / visual_scale
+	if facing.x < -0.2: point.x *= -1
+	var pixel := Vector2i(floori(point.x + CELL / 2.0),floori(point.y + CELL - 2))
+	if not Rect2i(0,0,CELL,CELL).has_point(pixel): return false
+	if hit_image == null: hit_image = PORTRAITS.get_image()
+	var atlas_position: Vector2i = ROLES.get(role,ROLES["visitor"]) * CELL
+	return hit_image.get_pixelv(atlas_position + pixel).a > 0.1
 
 
 func _process(delta: float) -> void:
