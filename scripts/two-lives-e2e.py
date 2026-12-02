@@ -58,6 +58,15 @@ def run(binary, godot):
             assert friend.act("pick")["error"] == "move_closer"
             assert winner.act("market")["ok"] and winner.act("sell")["coins"] == 3
             assert winner.act("trail")["ok"] and winner.act("courtyard")["ok"]
+            assert winner.act("tomb_room")["error"] == "use_mountain_trail"
+            assert winner.act("left")["ok"] and winner.act("left")["ok"]
+            assert "赵志敬" in winner.act("recite")["message"]
+            assert winner.act("trail")["ok"]
+            assert winner.act("tomb")["scene"] == "tomb"
+            assert winner.act("tomb_room")["scene"] == "tomb_room"
+            assert winner.act("rest")["hp"] == 2
+            assert winner.act("tomb")["ok"]
+            assert winner.act("trail")["ok"] and winner.act("courtyard")["ok"]
             assert winner.act("learn")["sword"]
             assert winner.act("trail")["ok"] and winner.act("risk")["hp"] == 1
             reborn = winner.act("risk")

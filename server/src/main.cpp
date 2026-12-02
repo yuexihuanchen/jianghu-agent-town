@@ -285,11 +285,16 @@ private:
             AgentTurn turn;
             turn.request_id=request->id;
             const auto scene=before->at("scene");
-            turn.npc=scene=="market" ? "merchant" : "instructor";
+            if (scene!="courtyard" && scene!="market" && scene!="tomb_room") {
+                reactor_.finish(*request, error("life_action_unavailable"));
+                return;
+            }
+            turn.npc=scene=="market" ? "merchant" : scene=="tomb_room" ? "keeper" : "instructor";
             turn.message=*message;
             turn.quest_state=before->at("life")==1 ? "少年杨过" : "当地孩童";
             const std::string fact=scene=="market" && before->at("coins")>0 ? "我见过这位客人售药。" :
-                scene=="courtyard" && before->value("helped",0)>0 ? "我记得这位客人给师兄送药。" : "尚无交往记录。";
+                scene=="courtyard" && before->value("helped",0)>0 ? "我记得这位客人给师兄送药。" :
+                scene=="tomb_room" ? "小龙女在石室里第一次问起这位来客的来意。" : "尚无交往记录。";
             turn.history.push_back("我亲历或获报的事："+turn.quest_state+"。"+fact);
             enqueue(rpc_,request,[this,request,turn]{return decide(*request,turn);},
                 [this,request,snapshot,scene,fact,before](std::optional<AgentDecision> decision,const char*) {

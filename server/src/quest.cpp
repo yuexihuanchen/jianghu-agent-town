@@ -962,8 +962,8 @@ Json Quest::life(std::int64_t id, std::uint64_t connection, const std::string& r
     std::string stance=bout.row() ? bout.text(0) : "";
     const auto previous_stance=stance;
     if (verb != "look" && input["life"] != generation) return error("stale_life");
-    if (verb=="trail" || verb=="courtyard" || verb=="market") {
-        if (verb!=scene && verb!="trail" && scene!="trail") return error("use_mountain_trail");
+    if (verb=="trail" || verb=="courtyard" || verb=="market" || verb=="tomb" || verb=="tomb_room") {
+        if (!adjacent(scene,verb)) return error("use_mountain_trail");
         if (scene != verb) stance.clear();
         scene=verb;
         tile=2;
@@ -980,6 +980,12 @@ Json Quest::life(std::int64_t id, std::uint64_t connection, const std::string& r
         --herbs; coins+=3; message="掌柜付了三枚铜钱。";
     } else if (verb=="give" && scene=="courtyard" && herbs>0) {
         --herbs; ++helped; message="师兄收下药草，记住了你的恩情。";
+    } else if (verb=="recite" && scene=="courtyard" && tile<=1) {
+        message=generation==1 ? "赵志敬：口诀倒背得熟。剑先搁着，看你师兄练。" :
+                                "赵志敬：小娃儿，先在廊下看着。";
+    } else if (verb=="rest" && scene=="tomb_room" && std::abs(tile-3)<=1) {
+        hp=2;
+        message="运息渐平，体力恢复。";
     } else if (verb=="talk") {
         message=scene=="courtyard" && helped ? "师兄：上次是你替我送来的药，多谢。" :
                 generation==1 ? "杨过，今日准备往哪里去？" : "小友，今日可有见闻？";
