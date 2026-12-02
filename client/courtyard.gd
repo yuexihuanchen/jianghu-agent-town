@@ -154,7 +154,7 @@ func _ready() -> void:
 	rival = disciple
 	for npc in Journeys.PEOPLE:
 		var person: Array = Journeys.PEOPLE[npc]
-		var actor := add_actor("visitor" if npc in ["ouyang", "guzhu", "merchant"] else "senior", person[2], person[0])
+		var actor := add_actor(npc, person[2], person[0])
 		set_actor_location(actor, person[2], false)
 		actor.collision_layer = 0
 		actor.collision_mask = 0
@@ -332,7 +332,7 @@ func show_scene(destination: String) -> void:
 	set_actor_location(senior, SENIOR, home)
 	set_actor_location(visitor, Vector2(585, 386) if scene == "tomb_room" else Vector2(737, 392),
 		scene in ["tomb_room", "market"])
-	visitor.role = "longnu" if scene == "tomb_room" else "visitor"
+	visitor.role = "longnu" if scene == "tomb_room" else "tea_keeper"
 	visitor.get_node("Title").text = "小龙女" if scene == "tomb_room" else "茶铺掌柜"
 	huashan_demo = 0.0
 	var summit_encounter := 0

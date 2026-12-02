@@ -389,7 +389,7 @@ func route_position(route: Array, tile: float) -> Vector2:
 	var from := floori(tile)
 	return route[from].lerp(route[mini(from+1,route.size()-1)],tile-from)
 
-func show_actor(id: Variant, role: String, point: Vector2, walking: bool, small: bool) -> void:
+func show_actor(id: Variant, role: String, point: Vector2, walking: bool, controlled: bool) -> void:
 	if not actor_nodes.has(id):
 		var actor = Actor.new()
 		actor.z_index = 1
@@ -400,9 +400,10 @@ func show_actor(id: Variant, role: String, point: Vector2, walking: bool, small:
 		actor.facing = (point - actor.position).normalized()
 	actor.position = point.round()
 	actor.z_index = clampi(roundi(point.y),1,899)
-	actor.visual_scale = 1.0 if small else 1.45
+	actor.visual_scale = 1.35
 	actor.role = role
 	actor.moving = walking
+	actor.highlighted = controlled
 
 func spread_crowd(self_id: int) -> void:
 	crowd_offsets.clear()
@@ -433,10 +434,14 @@ func _process(delta: float) -> void:
 		drawn_tiles[id] = move_toward(float(drawn_tiles[id]),float(target_tiles[id]),7.0*delta)
 		var offset: Vector2 = drawn_offsets.get(id,crowd_offsets[id])
 		drawn_offsets[id] = offset.move_toward(crowd_offsets[id],160.0*delta)
-		show_actor(id,"player" if id=="self" else "visitor",route_position(route,drawn_tiles[id])+drawn_offsets[id],moving,id=="self" and int(state.age)<13)
+		var controlled: bool = id == "self"
+		var appearance := "visitor"
+		if controlled:
+			appearance = "player" if int(state.life)==1 else ("child" if int(state.age)<13 else "traveller")
+		show_actor(id,appearance,route_position(route,drawn_tiles[id])+drawn_offsets[id],moving,controlled)
 	var locals := {
 		"courtyard":[["instructor",route[0]],["senior",route[2]],["disciple",route[4]]],
-		"market":[["merchant",route[3]],["porter",route[2]],["visitor",route[3]+Vector2(-60,-42)],["wheel_master",route[3]+Vector2(100,-25)]],
+		"market":[["merchant",route[3]],["porter",route[2]],["tea_keeper",route[3]+Vector2(-60,-42)],["wheel_master",route[3]+Vector2(100,-25)]],
 		"tomb_room":[["longnu",route[3]]],
 	}
 	for entry in locals.get(scene,[]):
