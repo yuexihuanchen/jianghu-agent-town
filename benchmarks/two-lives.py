@@ -2,6 +2,7 @@
 import argparse
 import ctypes
 from concurrent.futures import ThreadPoolExecutor
+from collections import Counter
 from contextlib import ExitStack, closing
 import json
 import math
@@ -100,9 +101,9 @@ def case(binary, players, slow, seconds, mixed=False):
                 else:
                     op = "movement"
                     reply = peer.act("right" if step % 2 == 0 else "left")
+                outcome = reply.get("error","degraded" if reply.get("degraded") else "ok")
                 samples.append((op,1000*(time.monotonic()-planned),reply.get("world_step_us"),
-                                bool(reply["ok"] and not reply.get("degraded")),
-                                len(reply.get("peers",[]))))
+                                outcome,len(reply.get("peers",[]))))
                 planned += period
                 step += 1
             return samples
@@ -123,8 +124,9 @@ def case(binary, players, slow, seconds, mixed=False):
             for op in sorted({r[0] for r in rows}):
                 observations = [r for r in rows if r[0]==op]
                 latency = [r[1] for r in observations]
-                operations[op] = dict(attempts=len(observations),successes=sum(r[3] for r in observations),
-                                      p95_ms=pct(latency,.95),p99_ms=pct(latency,.99))
+                outcomes = Counter(r[3] for r in observations)
+                operations[op] = dict(attempts=len(observations),successes=outcomes.pop("ok",0),
+                                      p95_ms=pct(latency,.95),p99_ms=pct(latency,.99),failures=dict(outcomes))
             return dict(players=players,seconds=round(elapsed,2),qps=round(len(rows)/elapsed,1),
                         operations=operations,largest_peer_snapshot=max(r[4] for r in rows),
                         world_command_p99_us=pct([r[2] for r in rows if r[2] is not None],.99),
