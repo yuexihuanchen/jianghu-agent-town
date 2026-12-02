@@ -5,7 +5,7 @@
 首次构建需要 README 中列出的 C++、Python 和 Godot 环境。已构建的本机 Windows 独立工作区可以用下面的 PowerShell 命令复用现有工具。
 
 ```powershell
-python -m jianghu --two-lives --skip-build --build-dir build/lan --runtime-python ..\..\.local\portable-venv\Scripts\python.exe --godot ..\..\.local\godot-4.5.1\Godot_v4.5.1-stable_win64.exe
+python -m jianghu --two-lives --skip-build --build-dir build/homes --runtime-python ..\..\.local\portable-venv\Scripts\python.exe --godot ..\..\.local\godot-4.5.1\Godot_v4.5.1-stable_win64.exe
 ```
 
 默认新版档案位于 `.local/play/save/two-lives`。使用 `--save-dir` 可指定另一个存档父目录。原版默认启动仍进入原有庭院。
@@ -38,10 +38,14 @@ python -m jianghu --join-world 192.168.1.23 --profile-name friend
 
 从市集边缘的驿站、谷道、官道和渡口，可以去华山、绝情谷、襄阳和桃花岛。华山可看洪七公出招、向欧阳锋代演；绝情谷可扶伤者、向公孙绿萼问药径；襄阳可从郭靖处领药、经医棚交给黄蓉；桃花岛可向艄公问路、循刻石向黄药师说明走法。各地沿来路回市集。
 
+市集左侧入口可进入民居小巷。巷里四扇院门通往林、陈、沈、陆四户，到了院子可以走到正屋门口按 E。四户共用一套院子和室内美术，各有独立的场景，邻居只会看到同户同一区域里的角色。新背景参考宋代绘画中的街巷和博物馆藏雕砖中的炉具、桌案与备餐场景。[故宫《清明上河图》](https://www.dpm.org.cn/collection/paint/228226.html) · [中国国家博物馆宋代生活场景](https://www.chnmuseum.cn/yj/xscg/xslw/201812/t20181224_33209.shtml)
+
+NPC 对话显示在独立面板中。长文按 ↑ / ↓ 滚动，按 E 或 Esc 结束对话后继续走动。
+
 1. 两个窗口分别输入化名并回车。两位少年都是杨过，师兄和掌柜各自依据当前人物的经历回应。可在全真教学习一式重阳剑法。
 2. 两人出山门，在山路中央采摘同一株药草。先采到的人获得一株药，伙伴看到药圃变空。左右方向键走动，靠近中央互动。药草经过 30 秒活跃世界时间成熟。
 3. 下山卖药可得三枚铜钱，也可回庭院送药给师兄。交谈会调用独立 Agent；默认使用本地 Mock。模型模式沿用启动器的 `--model` 设置。
-4. 已学剑的人在山路连续两次探险会耗尽体力。玩家立即成为随机家庭的七岁孩子。回到庭院观剑可触发一次前世口诀，剑法熟练度重新开始。合作伙伴继续原来的一世。
+4. 已学剑的人在山路连续两次探险会耗尽体力。玩家立即成为林、陈、沈、陆其中一户的七岁孩子，在该户屋里醒来。从屋出院，再经民居小巷去市集。以后回全真教观剑可触发一次前世口诀，剑法熟练度重新开始。合作伙伴继续原来的一世。
 5. 演示时间每在线一分钟增加一岁，十六岁后可正式学剑。无人在线期间世界暂停，玩家离线期间个人年龄暂停。年龄推进随游戏请求结算。
 
 ## 验证与测量

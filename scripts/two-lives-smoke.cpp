@@ -27,7 +27,14 @@ int main() {
     auto child = act(a,"7","risk");
     assert(child.at("life")==2 && child.at("herbs")==0 && child.at("age")==7);
     assert(child.at("family")==2);
+    assert(child.at("scene")=="home_room_2");
     assert(!act(a,"8","learn").at("ok"));
+    assert(!act(a,"home-1","home_yard_1",2).at("ok"));
+    assert(act(a,"home-2","home_yard_2",2).at("ok"));
+    assert(act(a,"home-3","village_lane",2).at("ok"));
+    assert(act(a,"home-4","market",2).at("ok"));
+    assert(act(a,"home-5","trail",2).at("ok"));
+    assert(act(a,"home-6","courtyard",2).at("ok"));
     assert(act(a,"9","watch",2).at("memory"));
     assert(!act(a,"10","watch",2).at("memory"));
     assert(act(b,"3","look").at("life")==1);

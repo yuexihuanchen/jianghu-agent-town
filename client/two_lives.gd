@@ -2,7 +2,7 @@ extends Node2D
 
 const Connection = preload("res://game_connection.gd")
 const PLACES := {"courtyard":"全真教 · 晨课庭院", "trail":"终南山 · 山路药圃", "market":"山下市集 · 百草铺","tomb":"终南山 · 活死人墓","tomb_room":"活死人墓 · 石室"}
-const FAMILIES := ["杨过","林家孩子","陈家孩子","沈家孩子","陆家孩子"]
+const HOUSEHOLDS := ["林家","陈家","沈家","陆家"]
 var wire := Connection.new()
 var state := {}
 var drawn_tiles := {}
@@ -22,6 +22,9 @@ const MAPS := {
 	"market": preload("res://art/zhongnan-market.png"),
 	"tomb": preload("res://art/zhongnan-tomb.png"),
 	"tomb_room": preload("res://art/tomb-chamber.png"),
+	"village_lane": preload("res://art/village-lane.png"),
+	"home_yard": preload("res://art/village-courtyard.png"),
+	"home_room": preload("res://art/village-interior.png"),
 }
 const ROUTES := {
 	"courtyard": [Vector2(438,410),Vector2(540,438),Vector2(624,500),Vector2(735,525),Vector2(870,553),Vector2(770,650),Vector2(720,762)],
@@ -33,12 +36,15 @@ const ROUTES := {
 	"peach_island": [Vector2(338,694),Vector2(475,634),Vector2(623,574),Vector2(808,634),Vector2(1013,546),Vector2(1145,600),Vector2(1250,656)],
 	"tomb": [Vector2(425,704),Vector2(475,662),Vector2(530,624),Vector2(595,589),Vector2(672,560),Vector2(748,547),Vector2(815,525)],
 	"tomb_room": [Vector2(450,704),Vector2(525,645),Vector2(650,602),Vector2(790,522),Vector2(880,510),Vector2(956,539),Vector2(1040,585)],
+	"village_lane": [Vector2(85,487),Vector2(354,520),Vector2(622,520),Vector2(754,551),Vector2(926,520),Vector2(1180,520),Vector2(1295,561)],
+	"home_yard": [Vector2(215,700),Vector2(335,672),Vector2(428,640),Vector2(585,620),Vector2(705,595),Vector2(766,541),Vector2(809,480)],
+	"home_room": [Vector2(125,753),Vector2(279,601),Vector2(343,475),Vector2(507,490),Vector2(675,517),Vector2(912,536),Vector2(1135,553)],
 }
 const INTERACTIONS := {
 	"courtyard": {0:[["recite","背口诀"]],2:[["watch","观招"],["learn","向师兄学剑"]],
 		4:[["talk","问候"],["spar","切磋"],["give","送药"]],6:[["trail","出山门"]]},
 	"trail": {0:[["tomb","循林径去古墓"]],2:[["pick","采药"]],4:[["risk","探险坡"]],5:[["courtyard","回全真教"]],6:[["market","下山"]]},
-	"market": {0:[["trail","回山路"]],1:[["huashan","驿站 · 华山"]],2:[["journey:take_errand","听脚夫说"],["talk:porter","问候脚夫"]],
+	"market": {0:[["village_lane","进民居小巷"],["trail","回山路"]],1:[["huashan","驿站 · 华山"]],2:[["journey:take_errand","听脚夫说"],["talk:porter","问候脚夫"]],
 		3:[["sell","售药"],["talk:merchant","问候行商"],["journey:find_manifest","找货单"],["journey:report_errand","交还货单"],["talk:tea_keeper","问候茶铺掌柜"],["talk:wheel_master","会见金轮法王"]],
 		4:[["jueqing_valley","谷道 · 绝情谷"]],5:[["xiangyang","官道 · 襄阳"]],6:[["peach_island","渡口 · 桃花岛"]]},
 	"huashan": {0:[["market","回市集"]],2:[["journey:watch_duel","观洪七公出招"],["talk:hong","问候洪七公"]],4:[["journey:show_form","代演一式"],["talk:ouyang","问候欧阳锋"]]},
@@ -50,10 +56,18 @@ const INTERACTIONS := {
 		3:[["journey:read_stele","查看刻石"]],4:[["journey:explain_path","说出辨路法"],["talk:yaoshi","问候黄药师"]]},
 	"tomb": {0:[["trail","回山路"]],6:[["tomb_room","进入石室"]]},
 	"tomb_room": {0:[["tomb","离开石室"]],3:[["talk","问候小龙女"]],4:[["rest","寒玉床调息"]]},
+	"village_lane": {0:[["market","回市集"]],1:[["home_yard_1","进林家院子"]],2:[["home_yard_2","进陈家院子"]],
+		4:[["home_yard_3","进沈家院子"]],5:[["home_yard_4","进陆家院子"]]},
 }
 var selection := 0
 var actor_nodes := {}
 var story_timer := Timer.new()
+var dialogue_root := Node2D.new()
+var dialogue_panel := PanelContainer.new()
+var dialogue_speaker := Label.new()
+var dialogue_scroll := ScrollContainer.new()
+var dialogue_hint := Label.new()
+var reading_dialogue := false
 var chapter_title := Label.new()
 var poll := Timer.new()
 var alias := LineEdit.new()
@@ -80,16 +94,7 @@ func _ready() -> void:
 	status.size.x = 400
 	status.add_theme_font_size_override("font_size",20)
 	add_child(status)
-	story.position = Vector2(264,744)
-	story.size.x = 912
-	story.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	story.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	story.add_theme_font_size_override("font_size",24)
-	story.z_index = 901
-	add_child(story)
-	add_child(story_timer)
-	story_timer.one_shot = true
-	story_timer.timeout.connect(func(): story.text = ""; queue_redraw())
+	setup_dialogue()
 	alias.position = Vector2(515,700)
 	alias.size.x = 410
 	alias.placeholder_text = "江湖化名（回车保存）"
@@ -136,6 +141,9 @@ func verify_coop() -> void:
 				if first and not await verify_journeys():
 					get_tree().quit(1)
 					return
+				if first and not await verify_village():
+					get_tree().quit(1)
+					return
 				get_tree().quit()
 				return
 		await get_tree().create_timer(0.1).timeout
@@ -171,6 +179,35 @@ func verify_journeys() -> bool:
 	print("PASS: four journey routes and resident actors")
 	return true
 
+func verify_village() -> bool:
+	await verify_walk_to(3)
+	await verify_key(KEY_DOWN)
+	await verify_key(KEY_E)
+	if not reading_dialogue or not dialogue_panel.visible or story.text.is_empty(): return false
+	if not dialogue_root.get_parent() is CanvasLayer or not story_timer.is_stopped(): return false
+	say("窗外茶烟飘过，且听我慢慢说。".repeat(80),"行商")
+	await get_tree().create_timer(0.1).timeout
+	if dialogue_panel.position.y+dialogue_panel.size.y > 855: return false
+	await verify_key(KEY_DOWN)
+	if dialogue_scroll.scroll_vertical <= 0: return false
+	await verify_key(KEY_RIGHT)
+	if int(state.tile) != 3: return false
+	await verify_key(KEY_ESCAPE)
+	if reading_dialogue or dialogue_panel.visible: return false
+	await verify_walk_to(0)
+	await verify_key(KEY_E)
+	if state.scene != "village_lane": return false
+	await verify_key(KEY_E)
+	if state.scene != "home_yard_2": return false
+	await verify_walk_to(6)
+	await verify_key(KEY_E)
+	if state.scene != "home_room_2": return false
+	await verify_walk_to(0)
+	await verify_key(KEY_E)
+	if state.scene != "home_yard_2": return false
+	print("PASS: readable dialogue overlay and market-to-home keyboard route")
+	return true
+
 func rename_actor(value: String) -> void:
 	if busy or value.is_empty(): return
 	busy = true
@@ -198,7 +235,7 @@ func act(verb: String) -> void:
 				fields["npc"] = npc
 				speaker = Journeys.PEOPLE[npc][0] if Journeys.PEOPLE.has(npc) else ("茶铺掌柜" if npc == "tea_keeper" else "金轮法王")
 			var dialogue := await wire.request("life_chat", fields,wire.new_id())
-			say("%s · %s" % [speaker,dialogue.get("message","对方正忙。")])
+			say(str(dialogue.get("message","对方正忙。")),speaker)
 			busy = false
 			return
 		var reply := await wire.request("life", {"verb":verb,"life":int(state.get("life",1))},wire.new_id())
@@ -231,30 +268,109 @@ func act(verb: String) -> void:
 
 func fit_stage() -> void:
 	scale = get_viewport_rect().size / Vector2(1440,900)
+	dialogue_root.scale = scale
 
-func say(line: String) -> void:
+func setup_dialogue() -> void:
+	var overlay := CanvasLayer.new()
+	overlay.layer = 10
+	add_child(overlay)
+	overlay.add_child(dialogue_root)
+	var panel_style := StyleBoxFlat.new()
+	panel_style.bg_color = Color("#182320")
+	panel_style.border_color = Color("#bb9d69")
+	panel_style.set_border_width_all(2)
+	panel_style.set_corner_radius_all(8)
+	panel_style.content_margin_left = 24
+	panel_style.content_margin_right = 24
+	panel_style.content_margin_top = 14
+	panel_style.content_margin_bottom = 14
+	dialogue_panel.position = Vector2(208,641)
+	dialogue_panel.size = Vector2(1024,196)
+	dialogue_panel.add_theme_stylebox_override("panel",panel_style)
+	dialogue_root.add_child(dialogue_panel)
+	var column := VBoxContainer.new()
+	column.add_theme_constant_override("separation",8)
+	dialogue_panel.add_child(column)
+	dialogue_speaker.add_theme_font_size_override("font_size",22)
+	dialogue_speaker.add_theme_color_override("font_color",Color("#e5c793"))
+	column.add_child(dialogue_speaker)
+	dialogue_scroll.custom_minimum_size.y = 106
+	dialogue_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	dialogue_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	column.add_child(dialogue_scroll)
+	story.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	story.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	story.add_theme_font_size_override("font_size",24)
+	dialogue_scroll.add_child(story)
+	dialogue_hint.text = "↑ ↓  阅读     E / Esc  继续"
+	dialogue_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	dialogue_hint.add_theme_color_override("font_color",Color("#c0b99f"))
+	column.add_child(dialogue_hint)
+	add_child(story_timer)
+	story_timer.one_shot = true
+	story_timer.timeout.connect(dialogue_panel.hide)
+	dialogue_panel.hide()
+
+func say(line: String, speaker: String = "") -> void:
+	if reading_dialogue and speaker.is_empty(): return
+	reading_dialogue = not speaker.is_empty()
+	dialogue_speaker.text = speaker
+	dialogue_speaker.visible = reading_dialogue
+	dialogue_hint.visible = reading_dialogue
 	story.text = line
-	story_timer.start(7.0)
-	queue_redraw()
+	dialogue_panel.show()
+	dialogue_scroll.set_deferred("scroll_vertical",0)
+	if reading_dialogue:
+		story_timer.stop()
+	else:
+		story_timer.start(4.0)
+
+func visual_scene(scene: String) -> String:
+	if scene.begins_with("home_yard_"): return "home_yard"
+	if scene.begins_with("home_room_"): return "home_room"
+	return scene
+
+func interactions_for(scene: String) -> Dictionary:
+	var kind := visual_scene(scene)
+	var household := scene.get_slice("_",2)
+	if kind == "home_yard":
+		return {0:[["village_lane","出院门"]],6:[["home_room_"+household,"进屋"]]}
+	if kind == "home_room":
+		return {0:[["home_yard_"+household,"回院子"]]}
+	return INTERACTIONS[scene]
 
 func local_actions() -> Array:
 	var scene := str(state.get("scene","courtyard"))
 	var tile := int(state.get("tile",2))
 	if scene == "courtyard" and not str(state.get("stance","")).is_empty() and tile >= 2 and tile <= 4:
 		return [["duck","俯身"],["parry","格挡"]]
-	return INTERACTIONS[scene].get(tile,[])
+	return interactions_for(scene).get(tile,[])
 
 func render_state() -> void:
 	var scene := str(state.scene)
-	chapter_title.text = Journeys.PLACES[scene][0] if Journeys.PLACES.has(scene) else PLACES[scene]
+	var kind := visual_scene(scene)
+	if kind != scene:
+		var household := int(scene.get_slice("_",2))-1
+		chapter_title.text = HOUSEHOLDS[household] + (" · 院子" if kind=="home_yard" else " · 屋内")
+	else:
+		chapter_title.text = Journeys.PLACES[scene][0] if Journeys.PLACES.has(scene) else PLACES.get(scene,"山下 · 民居小巷")
 	if scene != background_scene:
-		background = TrailArt.texture_for(scene) if Journeys.PLACES.has(scene) else MAPS[scene]
+		background = TrailArt.texture_for(scene) if Journeys.PLACES.has(scene) else MAPS[kind]
 		background_scene = scene
 	status.text = "%s    ❧ %d    ◉ %d" % ["♥".repeat(int(state.hp)),int(state.herbs),int(state.coins)]
 	queue_redraw()
 
 func _unhandled_key_input(event: InputEvent) -> void:
 	if not event is InputEventKey or not event.pressed: return
+	if reading_dialogue:
+		if (event.keycode in [KEY_E,KEY_ENTER,KEY_ESCAPE,KEY_SPACE]) and not event.echo:
+			reading_dialogue = false
+			dialogue_panel.hide()
+		elif event.is_action("ui_up"):
+			dialogue_scroll.scroll_vertical -= 60
+		elif event.is_action("ui_down"):
+			dialogue_scroll.scroll_vertical += 60
+		return
 	if event.keycode == KEY_F2:
 		alias.show()
 		alias.grab_focus()
@@ -310,7 +426,7 @@ func spread_crowd(self_id: int) -> void:
 func _process(delta: float) -> void:
 	if state.is_empty(): return
 	var scene := str(state.scene)
-	var route: Array = ROUTES[scene]
+	var route: Array = ROUTES[visual_scene(scene)]
 	var present := target_tiles.duplicate()
 	for id in target_tiles:
 		var moving: bool = drawn_tiles[id] != target_tiles[id]
@@ -345,8 +461,8 @@ func _draw() -> void:
 	draw_rect(Rect2(0,855,1440,45),Color("#152124dd"))
 	var font := ThemeDB.fallback_font
 	draw_string(font,Vector2(26,882),"← →  行走     E  互动     ↑ ↓  切换     F2  化名",HORIZONTAL_ALIGNMENT_LEFT,-1,17,Color("#e9d9b9"))
-	var route: Array = ROUTES[scene]
-	for tile in INTERACTIONS[scene]:
+	var route: Array = ROUTES[visual_scene(scene)]
+	for tile in interactions_for(scene):
 		var point: Vector2 = route[tile]
 		var empty: bool = scene=="trail" and tile==2 and not state.get("ripe",false)
 		draw_arc(point,13,0,TAU,20,Color("#f5d49270") if not empty else Color("#c1c2be55"),2,true)
@@ -364,5 +480,3 @@ func _draw() -> void:
 		var origin := point+Vector2(-width/2,-112)
 		draw_rect(Rect2(origin+Vector2(-12,-24),Vector2(width+24,33)),Color("#172426ee"))
 		draw_string(font,origin,caption,HORIZONTAL_ALIGNMENT_LEFT,-1,19,Color("#f5ddb1"))
-	if not story.text.is_empty():
-		draw_rect(Rect2(240,727,960,112),Color("#172426ef"))

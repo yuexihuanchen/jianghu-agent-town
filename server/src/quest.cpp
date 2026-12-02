@@ -509,6 +509,31 @@ bool adjacent(const std::string& from, const std::string& to) {
     return from == to || from == "trail" || to == "trail";
 }
 
+constexpr std::array<std::string_view, 4> home_yards{
+    "home_yard_1", "home_yard_2", "home_yard_3", "home_yard_4"};
+constexpr std::array<std::string_view, 4> home_rooms{
+    "home_room_1", "home_room_2", "home_room_3", "home_room_4"};
+
+bool dwelling(std::string_view scene) {
+    return scene == "village_lane" ||
+           std::find(home_yards.begin(), home_yards.end(), scene) != home_yards.end() ||
+           std::find(home_rooms.begin(), home_rooms.end(), scene) != home_rooms.end();
+}
+
+bool life_adjacent(const std::string& from, const std::string& to) {
+    if (!dwelling(from) && !dwelling(to)) return adjacent(from,to);
+    if (from == to) return true;
+    const auto connects = [&](std::string_view first,std::string_view second) {
+        return (first==from && second==to) || (second==from && first==to);
+    };
+    if (connects("market","village_lane")) return true;
+    for (std::size_t index=0;index<home_yards.size();++index) {
+        if (connects("village_lane",home_yards[index]) || connects(home_yards[index],home_rooms[index]))
+            return true;
+    }
+    return false;
+}
+
 }  // namespace
 
 Quest::Quest(const char* path, std::optional<std::uint32_t> world_seed) {
@@ -977,8 +1002,8 @@ Json Quest::life(std::int64_t id, std::uint64_t connection, const std::string& r
     std::string stance=bout.row() ? bout.text(0) : "";
     const auto previous_stance=stance;
     if (verb != "look" && input["life"] != generation) return error("stale_life");
-    if (verb=="trail" || verb=="courtyard" || verb=="market" || verb=="tomb" || verb=="tomb_room" || is_remote(verb)) {
-        if (!adjacent(scene,verb)) return error("use_mountain_trail");
+    if (verb=="trail" || verb=="courtyard" || verb=="market" || verb=="tomb" || verb=="tomb_room" || is_remote(verb) || dwelling(verb)) {
+        if (!life_adjacent(scene,verb)) return error("use_mountain_trail");
         if (scene != verb) stance.clear();
         scene=verb;
         tile=2;
@@ -1031,11 +1056,12 @@ Json Quest::life(std::int64_t id, std::uint64_t connection, const std::string& r
         message=memory ? "这句口诀竟有些熟悉。你问起收势，师兄重新演示了一遍。" : "你看师兄慢慢演完一式。";
     } else if (verb=="risk" && scene=="trail") {
         if (--hp==0) {
-            ++generation; fragment=sword; sword=0; hp=2; lived=0; herbs=0; coins=0; helped=0; scene="courtyard";
+            ++generation; fragment=sword; sword=0; hp=2; lived=0; herbs=0; coins=0; helped=0;
             execute(db,"UPDATE life_random SET value=(1664525*value+1013904223)%4294967296 WHERE id=1");
             Statement roll(db,"SELECT value FROM life_random WHERE id=1");
             roll.row();
             family=1+(roll.integer(0)>>30);
+            scene=home_rooms.at(static_cast<std::size_t>(family-1));
             tile=2;
             message="山险断送了此生。你在山下一户人家醒来，又是孩童。";
         } else message="你从险坡滑落受伤，再往前可能丧命。";

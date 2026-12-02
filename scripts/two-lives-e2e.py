@@ -88,9 +88,13 @@ def run(binary, godot):
             assert winner.act("learn")["sword"]
             assert winner.act("trail")["ok"] and winner.act("risk")["hp"] == 1
             reborn = winner.act("risk")
-            assert reborn["life"] == 2 and reborn["family"] == 2
+            assert reborn["life"] == 2 and reborn["family"] == 2 and reborn["scene"] == "home_room_2"
             assert not winner.act("learn")["ok"]
             winner.life = 2
+            assert not winner.act("home_yard_1")["ok"]
+            assert not winner.act("courtyard")["ok"]
+            assert winner.act("home_yard_2")["ok"] and winner.act("village_lane")["ok"]
+            assert winner.act("market")["ok"] and winner.act("trail")["ok"] and winner.act("courtyard")["ok"]
             assert winner.act("watch")["memory"]
             assert not winner.act("watch")["memory"]
             token = winner.token
@@ -161,15 +165,26 @@ def run(binary, godot):
                     assert "PASS: peer" in output and "SCRIPT ERROR" not in output, output
                     if number == 0:
                         assert "PASS: four journey routes and resident actors" in output, output
+                        assert "PASS: readable dialogue overlay and market-to-home keyboard route" in output, output
                     harvests.append(next(line.split("herbs=")[1] for line in output.splitlines() if line.startswith("PASS: peer")))
                 assert sorted(harvests) == ["0", "1"], harvests
+            assert winner.act("market")["ok"] and winner.act("village_lane")["ok"]
+            assert winner.act("home_yard_2")["ok"] and winner.act("home_room_2")["ok"]
+            assert returned.act("market")["ok"] and returned.act("village_lane")["ok"]
+            assert returned.act("home_yard_1")["ok"] and returned.act("home_room_1")["ok"]
+            assert not returned.act("look")["peers"]
+            assert returned.act("home_yard_1")["ok"] and returned.act("village_lane")["ok"]
+            assert returned.act("home_yard_2")["ok"] and returned.act("home_room_2")["ok"]
+            assert len(returned.act("look")["peers"]) == 1
         with running([binary,str(port),str(agent_port),db]) as service:
             wait_for_game(service,port)
             returned = Player(port,token)
             try:
                 snapshot = returned.act("look")
-                assert snapshot["life"] == 2 and snapshot["age"] == 7
+                assert snapshot["life"] == 2 and snapshot["age"] == 7 and snapshot["scene"] == "home_room_2"
                 returned.life = 2
+                assert returned.act("home_yard_2")["ok"] and returned.act("village_lane")["ok"]
+                assert returned.act("market")["ok"] and returned.act("trail")["ok"]
                 assert returned.act("courtyard")["ok"]
                 assert not returned.act("watch")["memory"]
             finally:
