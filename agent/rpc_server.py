@@ -27,6 +27,8 @@ JOURNEY_NPCS = {
     "yaoshi": ("黄药师，重见识，讨厌照本宣科", "你若记得怎么进来的，说给我听。"),
     "porter": ("山下市集脚夫，惦记遗失的货单", "少侠，摊后的行商正在找一张货单。"),
     "merchant": ("山下市集行商，需要找回货单", "货对不上账，得先找到那张单子。"),
+    "wheel_master": ("蒙古国师金轮法王，惯使金轮，正在市集暂歇", "你也要过这条官道？"),
+    "tea_keeper": ("山下市集的茶铺掌柜，熟悉市街和来往旅客", "赶路辛苦，檐下有个空位。"),
 }
 NPC_ROLES = {
     "instructor": "终南山练武坪的教习，知道玩家在江湖中的身份是杨过",
@@ -50,6 +52,10 @@ def decide(turn):
     if turn.quest_state in ("少年杨过", "当地孩童"):
         witness = next((line.partition("：")[2] for line in reversed(turn.history)
                         if line.startswith("我亲历或获报的事：")), "")
+        if "尚无交往记录" in witness and turn.npc in JOURNEY_NPCS:
+            if turn.quest_state == "当地孩童" and turn.npc in {"hong", "ouyang", "guo", "huang"}:
+                return {"reply": "小友，来这里可有同伴？"}
+            return {"reply": JOURNEY_NPCS[turn.npc][1]}
         return {"reply": witness or "今日初见，愿闻其详。"}
 
     if turn.npc in JOURNEY_NPCS:

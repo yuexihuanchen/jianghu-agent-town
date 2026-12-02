@@ -11,6 +11,7 @@
 #include <charconv>
 #include <cstdlib>
 #include <iostream>
+#include <map>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -268,7 +269,9 @@ private:
 
     void life_chat(const RequestPtr& request) {
         const auto message = field(request->input, "message", 240);
-        if (!message || request->input.size() != 2 || !request->input.contains("life") ||
+        const bool named = request->input.contains("npc");
+        const auto npc = field(request->input, "npc", 32);
+        if (!message || (named && !npc) || request->input.size() != (named ? 3 : 2) || !request->input.contains("life") ||
             !request->input["life"].is_number_integer()) {
             reactor_.finish(*request, error("invalid_request"));
             return;
@@ -277,7 +280,7 @@ private:
             return quest_.life(*request->player, request->connection, request->id,
                                Json{{"verb","look"},{"life",request->input["life"]}}, nullptr,request->closed_ms);
         };
-        enqueue(db_, request, snapshot, [this, request, message, snapshot](std::optional<Json> before, const char* failure) {
+        enqueue(db_, request, snapshot, [this, request, message, snapshot,npc](std::optional<Json> before, const char* failure) {
             if (!before || !before->value("ok",false) || before->at("life") != request->input["life"]) {
                 reactor_.finish(*request, error(before ? "stale_life" : failure));
                 return;
@@ -285,14 +288,22 @@ private:
             AgentTurn turn;
             turn.request_id=request->id;
             const auto scene=before->at("scene");
-            if (scene!="courtyard" && scene!="market" && scene!="tomb_room") {
+            const auto scene_name=scene.get<std::string>();
+            static const std::map<std::string,std::vector<std::string>> residents{
+                {"courtyard",{"instructor"}}, {"tomb_room",{"keeper"}},
+                {"market",{"merchant","porter","tea_keeper","wheel_master"}}, {"huashan",{"hong","ouyang"}},
+                {"jueqing_valley",{"gongsun","guzhu","valley_guest"}},
+                {"xiangyang",{"guo","huang"}}, {"peach_island",{"boatman","yaoshi"}}
+            };
+            const auto resident=residents.find(scene_name);
+            if (resident==residents.end() || (npc && std::find(resident->second.begin(),resident->second.end(),*npc)==resident->second.end())) {
                 reactor_.finish(*request, error("life_action_unavailable"));
                 return;
             }
-            turn.npc=scene=="market" ? "merchant" : scene=="tomb_room" ? "keeper" : "instructor";
+            turn.npc=npc.value_or(resident->second.front());
             turn.message=*message;
             turn.quest_state=before->at("life")==1 ? "少年杨过" : "当地孩童";
-            const std::string fact=scene=="market" && before->at("coins")>0 ? "我见过这位客人售药。" :
+            const std::string fact=turn.npc=="merchant" && before->value("sold_herbs",false) ? "我见过这位客人售药。" :
                 scene=="courtyard" && before->value("helped",0)>0 ? "我记得这位客人给师兄送药。" :
                 scene=="tomb_room" ? "小龙女在石室里第一次问起这位来客的来意。" : "尚无交往记录。";
             turn.history.push_back("我亲历或获报的事："+turn.quest_state+"。"+fact);

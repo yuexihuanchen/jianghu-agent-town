@@ -57,6 +57,24 @@ def run(binary, godot):
             assert friend.act("left")["tile"] == 1
             assert friend.act("pick")["error"] == "move_closer"
             assert winner.act("market")["ok"] and winner.act("sell")["coins"] == 3
+            assert "售药" in winner.send("life_chat",message="记得吗？",life=1,npc="merchant")["message"]
+            assert winner.send("life_chat",message="你好",life=1,npc="guo")["error"] == "life_action_unavailable"
+            for scene, events in (
+                ("huashan", ["watch_duel", "show_form"]),
+                ("jueqing_valley", ["help_traveler", "ask_herbs", "valley_gate"]),
+                ("xiangyang", ["take_medicine", "inspect_medicine", "deliver_medicine"]),
+                ("peach_island", ["read_landmark", "read_stele", "explain_path"]),
+            ):
+                assert winner.act(scene)["scene"] == scene
+                assert winner.act("trail")["error"] == "use_mountain_trail"
+                assert winner.act("journey:" + events[1])["error"] == "journey_prerequisite"
+                for event in events:
+                    assert winner.act("journey:" + event)["ok"]
+                coins = winner.act("look")["coins"]
+                assert winner.act("journey:" + events[1])["coins"] == coins
+                assert winner.act("market")["scene"] == "market"
+            for event in ("take_errand","find_manifest","report_errand"):
+                assert winner.act("journey:" + event)["ok"]
             assert winner.act("trail")["ok"] and winner.act("courtyard")["ok"]
             assert winner.act("tomb_room")["error"] == "use_mountain_trail"
             assert winner.act("left")["ok"] and winner.act("left")["ok"]
@@ -123,7 +141,7 @@ def run(binary, godot):
                     stack.callback(process.terminate)
                     clients.append((process,log))
                 harvests = []
-                for process, log in clients:
+                for number, (process, log) in enumerate(clients):
                     try:
                         assert process.wait(timeout=90) == 0
                     except subprocess.TimeoutExpired:
@@ -131,6 +149,8 @@ def run(binary, godot):
                         raise RuntimeError(log.read_text(encoding="utf-8") if log.exists() else "No client log") from None
                     output = log.read_text(encoding="utf-8")
                     assert "PASS: peer" in output and "SCRIPT ERROR" not in output, output
+                    if number == 0:
+                        assert "PASS: four journey routes and resident actors" in output, output
                     harvests.append(next(line.split("herbs=")[1] for line in output.splitlines() if line.startswith("PASS: peer")))
                 assert sorted(harvests) == ["0", "1"], harvests
         with running([binary,str(port),str(agent_port),db]) as service:

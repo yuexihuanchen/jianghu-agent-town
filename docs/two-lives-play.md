@@ -5,7 +5,7 @@
 首次构建需要 README 中列出的 C++、Python 和 Godot 环境。已构建的本机 Windows 独立工作区可以用下面的 PowerShell 命令复用现有工具。
 
 ```powershell
-python -m jianghu --two-lives --skip-build --build-dir build/scenic --runtime-python ..\..\.local\portable-venv\Scripts\python.exe --godot ..\..\.local\godot-4.5.1\Godot_v4.5.1-stable_win64.exe
+python -m jianghu --two-lives --skip-build --build-dir build/expanded --runtime-python ..\..\.local\portable-venv\Scripts\python.exe --godot ..\..\.local\godot-4.5.1\Godot_v4.5.1-stable_win64.exe
 ```
 
 默认新版档案位于 `.local/play/save/two-lives`。使用 `--save-dir` 可指定另一个存档父目录。原版默认启动仍进入原有庭院。
@@ -15,6 +15,8 @@ python -m jianghu --two-lives --skip-build --build-dir build/scenic --runtime-py
 左右方向键或 A/D 控制角色沿场景小径移动。走到地面标记处按 E 互动；同一个地点有多种动作时，按上下方向键切换。按 F2 打开化名输入框。
 
 重阳宫中，左侧的赵志敬先考口诀，中央可观招或向师兄请教，走到山门即可离开。找弟子切磋时，看见横扫选俯身，遇到低刺选格挡。山门外左侧林径通向古墓，右侧通往市集。进入石室后才遇到小龙女，也可在寒玉床旁调息。
+
+从市集边缘的驿站、谷道、官道和渡口，可以去华山、绝情谷、襄阳和桃花岛。华山可看洪七公出招、向欧阳锋代演；绝情谷可扶伤者、向公孙绿萼问药径；襄阳可从郭靖处领药、经医棚交给黄蓉；桃花岛可向艄公问路、循刻石向黄药师说明走法。各地沿来路回市集。
 
 1. 两个窗口分别输入化名并回车。两位少年都是杨过，师兄和掌柜各自依据当前人物的经历回应。可在全真教学习一式重阳剑法。
 2. 两人出山门，在山路中央采摘同一株药草。先采到的人获得一株药，伙伴看到药圃变空。左右方向键走动，靠近中央互动。药草经过 30 秒活跃世界时间成熟。

@@ -448,25 +448,29 @@ constexpr std::array<Journey, 5> journeys{{
         "行商收回货单，向你道谢。外功 +5。"}
 }};
 
-bool has_journey_event(sqlite3* database, std::int64_t player, std::string_view event) {
-    Statement check(database, "SELECT 1 FROM quest_journey WHERE player = ? AND event = ?");
+bool has_journey_event(sqlite3* database, std::int64_t player, std::string_view event, std::int64_t life = 0) {
+    Statement check(database, life ? "SELECT 1 FROM life_journey WHERE player=? AND event=? AND life=?" :
+                                    "SELECT 1 FROM quest_journey WHERE player=? AND event=?");
     check.bind(1, player);
     check.bind(2, std::string(event));
+    if (life) check.bind(3,life);
     return check.row();
 }
 
-bool record_journey_event(sqlite3* database, std::int64_t player, const std::string& event) {
-    Statement insert(database, "INSERT OR IGNORE INTO quest_journey(player,event) VALUES (?,?)");
+bool record_journey_event(sqlite3* database, std::int64_t player, const std::string& event, std::int64_t life = 0) {
+    Statement insert(database, life ? "INSERT OR IGNORE INTO life_journey(player,event,life) VALUES (?,?,?)" :
+                                     "INSERT OR IGNORE INTO quest_journey(player,event) VALUES (?,?)");
     insert.bind(1, player);
     insert.bind(2, event);
+    if (life) insert.bind(3,life);
     insert.write();
     return sqlite3_changes(database) != 0;
 }
 
-Json journey_action(sqlite3* database, std::int64_t player, Growth& growth, const std::string& event) {
+Json journey_action(sqlite3* database, std::int64_t player, Growth& growth, const std::string& event, std::int64_t life = 0) {
     if (growth.scene == "jueqing_valley" && event == "valley_gate") {
-        record_journey_event(database, player, event);
-        const bool know_path = has_journey_event(database, player, "ask_herbs");
+        record_journey_event(database, player, event, life);
+        const bool know_path = has_journey_event(database, player, "ask_herbs", life);
         return {{"ok", true}, {"follow_herb_path", know_path},
                 {"event_reply", know_path ? "循绿萼所指的药径绕过情花。" : "公孙止拦在门前：内院谢绝访客。"}};
     }
@@ -480,13 +484,21 @@ Json journey_action(sqlite3* database, std::int64_t player, Growth& growth, cons
     const bool finishing = event == it->finish;
     if (event != it->start) {
         const auto requirement = finishing && !it->checkpoint.empty() ? it->checkpoint : it->start;
-        if (!has_journey_event(database, player, requirement)) return error("journey_prerequisite");
+        if (!has_journey_event(database, player, requirement, life)) return error("journey_prerequisite");
     }
-    if (!record_journey_event(database, player, event))
+    if (!record_journey_event(database, player, event, life))
         return {{"ok", true}, {"event_reply", "这件事已经记在手札上。"}};
     if (finishing) growth.outer = std::min(outer_cap, growth.outer + 5);
     if (event == "show_form") growth.knows_huashan = true;
-    return {{"ok", true}, {"event_reply", finishing ? it->finished : (event == it->start ? it->started : it->checked)}};
+    auto message = std::string(finishing ? it->finished : (event == it->start ? it->started : it->checked));
+    if (life && finishing) {
+        const auto reward = message.find("外功 +5");
+        if (reward != std::string::npos) message.erase(reward);
+        if (event == "show_form") message = "欧阳锋看过你代演的一式，纠正了伏身时的运劲。";
+        message += " 获得五枚铜钱。";
+        return {{"ok", true}, {"event_reply",message}, {"completed",true}};
+    }
+    return {{"ok", true}, {"event_reply",message}};
 }
 
 bool adjacent(const std::string& from, const std::string& to) {
@@ -568,6 +580,8 @@ Quest::Quest(const char* path, std::optional<std::uint32_t> world_seed) {
     else sqlite3_randomness(sizeof(initial_seed), &initial_seed);
     seed.bind(1,initial_seed);
     seed.write();
+    execute(handle,"CREATE TABLE IF NOT EXISTS life_journey(player INTEGER NOT NULL, event TEXT NOT NULL,"
+                   "life INTEGER NOT NULL, PRIMARY KEY(player,life,event));");
     schema.commit();
 }
 
@@ -962,7 +976,7 @@ Json Quest::life(std::int64_t id, std::uint64_t connection, const std::string& r
     std::string stance=bout.row() ? bout.text(0) : "";
     const auto previous_stance=stance;
     if (verb != "look" && input["life"] != generation) return error("stale_life");
-    if (verb=="trail" || verb=="courtyard" || verb=="market" || verb=="tomb" || verb=="tomb_room") {
+    if (verb=="trail" || verb=="courtyard" || verb=="market" || verb=="tomb" || verb=="tomb_room" || is_remote(verb)) {
         if (!adjacent(scene,verb)) return error("use_mountain_trail");
         if (scene != verb) stance.clear();
         scene=verb;
@@ -978,6 +992,7 @@ Json Quest::life(std::int64_t id, std::uint64_t connection, const std::string& r
         message="采得一株药草。";
     } else if (verb=="sell" && scene=="market" && herbs>0) {
         --herbs; coins+=3; message="掌柜付了三枚铜钱。";
+        record_journey_event(db,id,"herbs_sold",generation);
     } else if (verb=="give" && scene=="courtyard" && herbs>0) {
         --herbs; ++helped; message="师兄收下药草，记住了你的恩情。";
     } else if (verb=="recite" && scene=="courtyard" && tile<=1) {
@@ -986,6 +1001,13 @@ Json Quest::life(std::int64_t id, std::uint64_t connection, const std::string& r
     } else if (verb=="rest" && scene=="tomb_room" && std::abs(tile-3)<=1) {
         hp=2;
         message="运息渐平，体力恢复。";
+    } else if (verb.rfind("journey:",0)==0) {
+        Growth journey;
+        journey.scene=scene;
+        auto result=journey_action(db,id,journey,verb.substr(8),generation);
+        if (!result.value("ok",false)) return result;
+        message=result.at("event_reply");
+        if (result.value("completed",false)) coins+=5;
     } else if (verb=="talk") {
         message=scene=="courtyard" && helped ? "师兄：上次是你替我送来的药，多谢。" :
                 generation==1 ? "杨过，今日准备往哪里去？" : "小友，今日可有见闻？";
@@ -1046,6 +1068,7 @@ Json Quest::life(std::int64_t id, std::uint64_t connection, const std::string& r
                  {"year",elapsed/60000},{"scene",scene},{"herbs",herbs},{"coins",coins},{"hp",hp},
                  {"sword",sword},{"family",family},{"ripe",elapsed>=ripe},{"memory",memory},{"stance",stance},{"won",won},
                  {"peers",peers},{"message",message},{"helped",helped},{"tile",tile},{"revision",revision}};
+    if (verb=="look" && scene=="market") result["sold_herbs"] = has_journey_event(db,id,"herbs_sold",generation);
     if (verb!="look") save_request(db,id,request,"life",input,result);
     tx.commit();
     world_seen_=now;

@@ -12,6 +12,8 @@ var busy := false
 var status := Label.new()
 var story := Label.new()
 const Actor = preload("res://courtyard_actor.gd")
+const TrailArt = preload("res://trail_art.gd")
+const Journeys = preload("res://journeys.gd")
 const MAPS := {
 	"courtyard": preload("res://art/quanzhen-courtyard.png"),
 	"trail": preload("res://art/zhongnan-trail.png"),
@@ -22,7 +24,11 @@ const MAPS := {
 const ROUTES := {
 	"courtyard": [Vector2(438,410),Vector2(540,438),Vector2(624,500),Vector2(735,525),Vector2(870,553),Vector2(770,650),Vector2(720,762)],
 	"trail": [Vector2(248,615),Vector2(370,554),Vector2(465,590),Vector2(565,610),Vector2(700,590),Vector2(720,300),Vector2(1218,570)],
-	"market": [Vector2(210,645),Vector2(375,600),Vector2(517,571),Vector2(675,537),Vector2(810,523),Vector2(951,568),Vector2(1130,645)],
+	"market": [Vector2(180,720),Vector2(180,530),Vector2(595,579),Vector2(810,573),Vector2(420,468),Vector2(754,743),Vector2(1260,733)],
+	"huashan": [Vector2(338,694),Vector2(470,607),Vector2(641,525),Vector2(784,546),Vector2(960,546),Vector2(1020,592),Vector2(1120,645)],
+	"jueqing_valley": [Vector2(338,694),Vector2(495,650),Vector2(602,621),Vector2(747,500),Vector2(973,548),Vector2(1129,621),Vector2(1238,680)],
+	"xiangyang": [Vector2(338,694),Vector2(493,652),Vector2(612,545),Vector2(793,663),Vector2(996,548),Vector2(1100,619),Vector2(1240,660)],
+	"peach_island": [Vector2(338,694),Vector2(475,634),Vector2(623,574),Vector2(808,634),Vector2(1013,546),Vector2(1145,600),Vector2(1250,656)],
 	"tomb": [Vector2(425,704),Vector2(475,662),Vector2(530,624),Vector2(595,589),Vector2(672,560),Vector2(748,547),Vector2(815,525)],
 	"tomb_room": [Vector2(450,704),Vector2(525,645),Vector2(650,602),Vector2(790,522),Vector2(880,510),Vector2(956,539),Vector2(1040,585)],
 }
@@ -30,7 +36,16 @@ const INTERACTIONS := {
 	"courtyard": {0:[["recite","背口诀"]],2:[["watch","观招"],["learn","向师兄学剑"]],
 		4:[["talk","问候"],["spar","切磋"],["give","送药"]],6:[["trail","出山门"]]},
 	"trail": {0:[["tomb","循林径去古墓"]],2:[["pick","采药"]],4:[["risk","探险坡"]],5:[["courtyard","回全真教"]],6:[["market","下山"]]},
-	"market": {0:[["trail","回山路"]],3:[["sell","售药"],["talk","问候"]]},
+	"market": {0:[["trail","回山路"]],1:[["huashan","驿站 · 华山"]],2:[["journey:take_errand","听脚夫说"],["talk:porter","问候脚夫"]],
+		3:[["sell","售药"],["talk:merchant","问候行商"],["journey:find_manifest","找货单"],["journey:report_errand","交还货单"],["talk:tea_keeper","问候茶铺掌柜"],["talk:wheel_master","会见金轮法王"]],
+		4:[["jueqing_valley","谷道 · 绝情谷"]],5:[["xiangyang","官道 · 襄阳"]],6:[["peach_island","渡口 · 桃花岛"]]},
+	"huashan": {0:[["market","回市集"]],2:[["journey:watch_duel","观洪七公出招"],["talk:hong","问候洪七公"]],4:[["journey:show_form","代演一式"],["talk:ouyang","问候欧阳锋"]]},
+	"jueqing_valley": {0:[["market","回市集"]],2:[["journey:help_traveler","扶起伤者"],["talk:valley_guest","问候伤者"]],
+		3:[["journey:valley_gate","问庄门"],["talk:guzhu","问候公孙止"]],4:[["journey:ask_herbs","问情花药径"],["talk:gongsun","问候公孙绿萼"]]},
+	"xiangyang": {0:[["market","回市集"]],2:[["journey:take_medicine","领药箱"],["talk:guo","问候郭靖"]],
+		3:[["journey:inspect_medicine","医棚点验"]],4:[["journey:deliver_medicine","交付药箱"],["talk:huang","问候黄蓉"]]},
+	"peach_island": {0:[["market","回市集"]],2:[["journey:read_landmark","向艄公问路"],["talk:boatman","问候艄公"]],
+		3:[["journey:read_stele","查看刻石"]],4:[["journey:explain_path","说出辨路法"],["talk:yaoshi","问候黄药师"]]},
 	"tomb": {0:[["trail","回山路"]],6:[["tomb_room","进入石室"]]},
 	"tomb_room": {0:[["tomb","离开石室"]],3:[["talk","问候小龙女"]],4:[["rest","寒玉床调息"]]},
 }
@@ -40,6 +55,8 @@ var story_timer := Timer.new()
 var chapter_title := Label.new()
 var poll := Timer.new()
 var alias := LineEdit.new()
+var background: Texture2D = MAPS["courtyard"]
+var background_scene := "courtyard"
 
 func _ready() -> void:
 	get_window().title = "终南山 · 两世人生"
@@ -107,6 +124,9 @@ func verify_coop() -> void:
 					get_tree().quit(1)
 					return
 				print("PASS: peer ",other," on trail; herbs=",int(state.herbs))
+				if first and not await verify_journeys():
+					get_tree().quit(1)
+					return
 				get_tree().quit()
 				return
 		await get_tree().create_timer(0.1).timeout
@@ -119,6 +139,28 @@ func verify_key(key: Key) -> void:
 	_unhandled_key_input(event)
 	while busy:
 		await get_tree().process_frame
+
+func verify_walk_to(tile: int) -> void:
+	var steps := tile-int(state.tile)
+	for _step in absi(steps):
+		await verify_key(KEY_RIGHT if steps > 0 else KEY_LEFT)
+
+func verify_journeys() -> bool:
+	await verify_walk_to(6)
+	await verify_key(KEY_E)
+	if state.scene != "market": return false
+	var stops := {1:["huashan","hong"],4:["jueqing_valley","gongsun"],
+		5:["xiangyang","guo"],6:["peach_island","yaoshi"]}
+	for tile in stops:
+		await verify_walk_to(tile)
+		await verify_key(KEY_E)
+		await get_tree().create_timer(0.1).timeout
+		if state.scene != stops[tile][0] or not actor_nodes.has(stops[tile][1]): return false
+		await verify_walk_to(0)
+		await verify_key(KEY_E)
+		if state.scene != "market": return false
+	print("PASS: four journey routes and resident actors")
+	return true
 
 func rename_actor(value: String) -> void:
 	if busy or value.is_empty(): return
@@ -139,9 +181,14 @@ func act(verb: String) -> void:
 		var file := FileAccess.open(profile, FileAccess.WRITE)
 		if file: file.store_string(wire.profile_token)
 	if bound.get("ok"):
-		if verb == "talk":
-			var dialogue := await wire.request("life_chat", {"message":"你还记得我吗？","life":int(state.get("life",1))},wire.new_id())
-			var speaker := "掌柜" if state.scene == "market" else ("小龙女" if state.scene == "tomb_room" else "师兄")
+		if verb == "talk" or verb.begins_with("talk:"):
+			var fields := {"message":"你还记得我吗？","life":int(state.get("life",1))}
+			var speaker := "小龙女" if state.scene == "tomb_room" else "师兄"
+			if verb.begins_with("talk:"):
+				var npc := verb.trim_prefix("talk:")
+				fields["npc"] = npc
+				speaker = Journeys.PEOPLE[npc][0] if Journeys.PEOPLE.has(npc) else ("茶铺掌柜" if npc == "tea_keeper" else "金轮法王")
+			var dialogue := await wire.request("life_chat", fields,wire.new_id())
 			say("%s · %s" % [speaker,dialogue.get("message","对方正忙。")])
 			busy = false
 			return
@@ -186,7 +233,10 @@ func local_actions() -> Array:
 
 func render_state() -> void:
 	var scene := str(state.scene)
-	chapter_title.text = PLACES.get(scene,"")
+	chapter_title.text = Journeys.PLACES[scene][0] if Journeys.PLACES.has(scene) else PLACES[scene]
+	if scene != background_scene:
+		background = TrailArt.texture_for(scene) if Journeys.PLACES.has(scene) else MAPS[scene]
+		background_scene = scene
 	status.text = "%s    ❧ %d    ◉ %d" % ["♥".repeat(int(state.hp)),int(state.herbs),int(state.coins)]
 	queue_redraw()
 
@@ -236,12 +286,18 @@ func _process(delta: float) -> void:
 		show_actor(id,"player" if id=="self" else "visitor",route_position(route,drawn_tiles[id])+offset,moving,id=="self" and int(state.age)<13)
 	var locals := {
 		"courtyard":[["instructor",route[0]],["senior",route[2]],["disciple",route[4]]],
-		"market":[["merchant",route[3]]],
+		"market":[["merchant",route[3]],["porter",route[2]],["visitor",route[3]+Vector2(-60,-42)],["wheel_master",route[3]+Vector2(100,-25)]],
 		"tomb_room":[["longnu",route[3]]],
 	}
 	for entry in locals.get(scene,[]):
 		present[entry[0]] = true
 		show_actor(entry[0],entry[0],entry[1]+Vector2(22,-30),false,false)
+	if Journeys.PLACES.has(scene):
+		for id in Journeys.PEOPLE:
+			var person: Array = Journeys.PEOPLE[id]
+			if person[1] != scene: continue
+			present[id] = true
+			show_actor(id,id,person[2]*Vector2(1.44,1.35)+Vector2(22,-22),false,false)
 	for id in actor_nodes.keys():
 		if not present.has(id):
 			actor_nodes[id].queue_free()
@@ -250,7 +306,7 @@ func _process(delta: float) -> void:
 
 func _draw() -> void:
 	var scene := str(state.get("scene","courtyard"))
-	draw_texture_rect(MAPS[scene],Rect2(0,0,1440,900),false)
+	draw_texture_rect(background,Rect2(0,0,1440,900),false)
 	draw_rect(Rect2(0,0,1440,66),Color("#152124cf"))
 	draw_rect(Rect2(0,855,1440,45),Color("#152124dd"))
 	var font := ThemeDB.fallback_font

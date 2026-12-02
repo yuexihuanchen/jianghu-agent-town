@@ -19,6 +19,16 @@ const PALETTES := {
 	"visitor": [Color("#74676e"), Color("#453945"), Color("#9f8897"), Color("#eee1c8"), Color("#c1afb9")],
 	"merchant": [Color("#866b48"), Color("#53402d"), Color("#b39766"), Color("#f1e0c0"), Color("#bf8d57")],
 	"traveller": [Color("#52615e"), Color("#343e40"), Color("#7f9286"), Color("#e8d9bc"), Color("#b0b9a5")],
+	"hong": [Color("#806b4c"), Color("#493b2e"), Color("#a88d65"), Color("#e4d3af"), Color("#d3bd80")],
+	"ouyang": [Color("#d0c9b7"), Color("#555565"), Color("#e2dbca"), Color("#eee3cd"), Color("#958b9d")],
+	"gongsun": [Color("#628860"), Color("#344e40"), Color("#a3bc8c"), Color("#e9e7ca"), Color("#d0d99c")],
+	"guzhu": [Color("#4a6c58"), Color("#253c34"), Color("#82a38b"), Color("#e6d7b9"), Color("#bdab74")],
+	"valley_guest": [Color("#756459"), Color("#493b38"), Color("#a88a75"), Color("#d8ccb7"), Color("#aaa192")],
+	"guo": [Color("#385d6d"), Color("#263c4a"), Color("#688f99"), Color("#e7d2a6"), Color("#c7a96b")],
+	"huang": [Color("#b78a51"), Color("#674837"), Color("#deb477"), Color("#f5e6b2"), Color("#d7bc6d")],
+	"boatman": [Color("#637674"), Color("#343f43"), Color("#8d9f98"), Color("#dad4b8"), Color("#c0ad75")],
+	"yaoshi": [Color("#426f70"), Color("#2a454d"), Color("#6da0a1"), Color("#e5debf"), Color("#97c4b8")],
+	"porter": [Color("#8b705e"), Color("#504136"), Color("#b2997a"), Color("#e2d5b6"), Color("#aeac83")],
 }
 
 var wooden_sword := false
@@ -80,8 +90,33 @@ func _draw() -> void:
 	robe(body, palette, back)
 	sleeves(body, palette, lean)
 	face(body + Vector2(lean * 1.5, -53.5), lean, back, palette[4])
+	draw_travel_detail(body)
 	if action == "hit":
 		draw_arc(body + Vector2(0.0, -28.0), 22.0, -2.2, 0.6, 12, Color("#ffdf9c"), 2.4, true)
+
+
+func draw_travel_detail(body: Vector2) -> void:
+	match role:
+		"hong":
+			draw_line(body+Vector2(18,-43),body+Vector2(24,-4),Color("#526845"),4,true)
+			draw_circle(body+Vector2(-17,-32),6,Color("#9c763e"))
+		"ouyang":
+			draw_line(body+Vector2(19,-51),body+Vector2(22,-4),Color("#5b493e"),4,true)
+			draw_arc(body+Vector2(17,-50),5,-2.6,1.0,12,Color("#8d795a"),2,true)
+		"yaoshi":
+			draw_line(body+Vector2(11,-31),body+Vector2(22,-45),Color("#87ad8e"),4,true)
+		"boatman":
+			shape(body,[Vector2(-18,-57),Vector2(0,-72),Vector2(18,-57)],Color("#bda46d"))
+		"porter":
+			draw_line(body+Vector2(-21,-46),body+Vector2(22,-40),Color("#9f8153"),3,true)
+		"guo":
+			draw_line(body+Vector2(-12,-45),body+Vector2(12,-33),Color("#9f8153"),3,true)
+		"gongsun":
+			draw_circle(body+Vector2(6,-65),5,HAIR)
+			draw_line(body+Vector2(2,-64),body+Vector2(13,-61),Color("#c9d5a1"),2,true)
+		"huang":
+			draw_circle(body+Vector2(0,-65),6,HAIR)
+			draw_line(body+Vector2(-9,-65),body+Vector2(9,-65),Color("#e3bf76"),2,true)
 
 
 func ground(accent: Color) -> void:

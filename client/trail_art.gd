@@ -17,12 +17,15 @@ func _ready() -> void:
 
 
 func show_scene(destination: String) -> void:
+	texture = texture_for(destination)
+	scale = WORLD_SIZE / texture.get_size()
+
+
+static func texture_for(destination: String) -> Texture2D:
 	if QUADRANTS.has(destination):
 		var panel := AtlasTexture.new()
 		panel.atlas = JOURNEY_ATLAS
 		var size := JOURNEY_ATLAS.get_size() / 2.0
 		panel.region = Rect2(QUADRANTS[destination] * size, size)
-		texture = panel
-	else:
-		texture = SCENES[destination]
-	scale = WORLD_SIZE / texture.get_size()
+		return panel
+	return SCENES[destination]
