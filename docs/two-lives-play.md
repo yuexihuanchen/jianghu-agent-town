@@ -1,14 +1,34 @@
 # 终南山下的两世人生
 
-在源码根目录运行 `python -m jianghu --two-lives` 会开启同一世界的两个 Godot 窗口。两个窗口各有一个玩家凭证。任意一个退出后，另一个可继续游玩；最后一个退出时收起服务。当前网络入口使用本机回环地址。
+在源码根目录运行 `python -m jianghu --two-lives` 会开启同一世界的两个本机 Godot 窗口。两个窗口各有一个玩家凭证。任意一个退出后，另一位玩家可以继续游玩。最后一个窗口退出时收起服务。
 
 首次构建需要 README 中列出的 C++、Python 和 Godot 环境。已构建的本机 Windows 独立工作区可以用下面的 PowerShell 命令复用现有工具。
 
 ```powershell
-python -m jianghu --two-lives --skip-build --build-dir build/expanded --runtime-python ..\..\.local\portable-venv\Scripts\python.exe --godot ..\..\.local\godot-4.5.1\Godot_v4.5.1-stable_win64.exe
+python -m jianghu --two-lives --skip-build --build-dir build/lan --runtime-python ..\..\.local\portable-venv\Scripts\python.exe --godot ..\..\.local\godot-4.5.1\Godot_v4.5.1-stable_win64.exe
 ```
 
 默认新版档案位于 `.local/play/save/two-lives`。使用 `--save-dir` 可指定另一个存档父目录。原版默认启动仍进入原有庭院。
+
+## 局域网创建与加入
+
+房主查看自己在同一局域网中的 IPv4 地址，用它创建世界。下面的 `192.168.1.23` 是示例，请替换为房主的地址。端口默认 `17860`。
+
+```powershell
+python -m jianghu --host-world 192.168.1.23
+```
+
+朋友在自己的源码目录加入。每台电脑可以用默认档案名。在同一台电脑开多个来客窗口时，为每个窗口选不同的 `--profile-name`。
+
+```powershell
+python -m jianghu --join-world 192.168.1.23 --profile-name friend
+```
+
+房主默认把世界存在 `.local/play/save/two-lives/host-17860`。朋友本机只保存该地址和端口对应的来客凭证。重连使用同一地址、端口和档案名。更换世界后可用新的档案名加入。房主关闭窗口时服务器退出，再次创建时可继续原档。
+
+请在可信局域网试玩，当前 TCP 协议使用明文。若系统防火墙阻止朋友连接，请仅在私有网络允许游戏端口。加入端需 Godot，房主还需要构建依赖。两端使用同一版本源码。
+
+服务端只发同场景两步内、最近的 12 位在线同行者。画面会把同一落点的角色分行排开，交互判定仍使用真实格位。
 
 ## 十分钟试玩
 
@@ -25,6 +45,16 @@ python -m jianghu --two-lives --skip-build --build-dir build/expanded --runtime-
 5. 演示时间每在线一分钟增加一岁，十六岁后可正式学剑。无人在线期间世界暂停，玩家离线期间个人年龄暂停。年龄推进随游戏请求结算。
 
 ## 验证与测量
+
+混合压测把所有模拟玩家放在同一庭院。每八人中一人每两秒发起一次耗时 350 ms 的 Mock 对话，另外两人切磋，其余移动。移动和切磋客户端每秒发四次请求，其中一次读取快照。延迟从预定发送时刻算起，包含排队。下面的命令创建临时测试世界。
+
+```powershell
+python benchmarks/two-lives.py build/lan/zhongnan_server.exe --mixed --seconds 10 --players 4 16 32 64 96
+```
+
+需要运行 Agent 所需的 Python 依赖。记录同时包含每种操作的成功率、P95/P99、最大快照人数及服务端 CPU 和内存。两轮数据见[逐档测试](../benchmarks/runs/two-lives-lan-mixed-windows.json)和[边界复测](../benchmarks/runs/two-lives-lan-mixed-repeat-windows.json)。
+
+本机 Windows 两轮测试中，64 人档全部成功。15 秒复测中，3,424 次操作全部成功，移动 P99 为 39.31 ms，切磋 P99 为 39.94 ms，对话 P99 为 438 ms。80 和 96 人档出现 `busy` 拒绝。64 人是这套负载下已验证的最高通过档，团队实际使用还需验证不同硬件、网络、真实模型和更长的持续时间。
 
 创建测试世界时可向服务端传第四个参数 `WORLD_SEED`。例如种子 `42` 的首次重生落在陈家。已有世界从存档继续使用自身随机状态。固定种子版测试两台客户端同抢一株草药，并检查各自背包合计为一株。最新[固定种子测量结果](../benchmarks/runs/two-lives-seeded-windows.json)包含对应提交与四组负载。
 
