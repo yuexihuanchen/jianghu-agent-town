@@ -59,10 +59,10 @@ std::chrono::milliseconds agent_budget() {
 
 class Backend {
 public:
-    Backend(std::uint16_t game_port, std::uint16_t agent_port, const char* database, std::optional<std::uint32_t> seed)
+    Backend(std::uint16_t game_port, std::uint16_t agent_port, const char* database, std::optional<std::uint32_t> seed, const std::string& address)
         : quest_(database,seed), agent_(agent_port), rpc_budget_(agent_budget()),
           reactor_(game_port, std::max(3000ms, 2 * rpc_budget_ + 1000ms),
-                   [this](RequestPtr request) { handle(request); }) {}
+                   [this](RequestPtr request) { handle(request); }, address) {}
 
     void run() { reactor_.run(); }
 
@@ -426,8 +426,10 @@ int main(int argc, char** argv) {
             if (result.ec != std::errc{} || result.ptr != end) throw std::runtime_error("invalid world seed");
             seed = value;
         }
-        zhongnan::Backend backend(port, zhongnan::parse_port(utf8_argument(argv[2])), database.c_str(), seed);
-        std::cout << "Game smoke server on 127.0.0.1:" << port << std::endl;
+        const char* listen = std::getenv("ZHONGNAN_LISTEN_IPV4");
+        const std::string address = listen ? listen : "127.0.0.1";
+        zhongnan::Backend backend(port, zhongnan::parse_port(utf8_argument(argv[2])), database.c_str(), seed, address);
+        std::cout << "Game server on " << address << ':' << port << std::endl;
         backend.run();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

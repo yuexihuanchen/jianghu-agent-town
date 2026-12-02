@@ -952,7 +952,8 @@ Json Quest::life(std::int64_t id, std::uint64_t connection, const std::string& r
     Statement clock(db,"UPDATE life_world SET elapsed=elapsed+? WHERE id=1");
     clock.bind(1,active_until-world_seen_);
     clock.write();
-    Statement actor(db,"SELECT life,age_ms,scene,herbs,coins,hp,sword,fragment,family,helped,elapsed,ripe FROM life_actor,life_world WHERE player=?");
+    Statement actor(db,"SELECT life,age_ms,scene,herbs,coins,hp,sword,fragment,family,helped,elapsed,ripe,p.display_name "
+                       "FROM life_actor a JOIN quest_players p ON p.id=a.player CROSS JOIN life_world WHERE a.player=?");
     actor.bind(1,id);
     if (!actor.row()) return error("invalid_session");
     auto generation=actor.integer(0), lived=actor.integer(1), herbs=actor.integer(3), coins=actor.integer(4);
@@ -1057,12 +1058,20 @@ Json Quest::life(std::int64_t id, std::uint64_t connection, const std::string& r
         store.write();
     }
     Json peers=Json::array();
-    Statement nearby(db,"SELECT a.player,p.display_name,x.tile FROM life_actor a JOIN quest_players p ON p.id=a.player JOIN life_position x ON x.player=a.player WHERE a.scene=? AND a.player!=?");
-    nearby.bind(1,scene); nearby.bind(2,id);
-    while (nearby.row()) {
-        auto peer=life_presence_.find(nearby.integer(0));
-        if (peer!=life_presence_.end() && (!peer->second.closed || !peer->second.closed->load()))
-            peers.push_back({{"id",nearby.integer(0)},{"name",nearby.text(1)},{"tile",nearby.integer(2)}});
+    constexpr std::int64_t visible_radius = 2;
+    constexpr std::size_t snapshot_limit = 12;
+    std::vector<std::pair<std::int64_t,std::int64_t>> nearby;
+    for (const auto& [peer,presence] : life_presence_) {
+        if (peer==id || presence.scene!=scene || (presence.closed && presence.closed->load())) continue;
+        const auto distance = std::abs(presence.tile-tile);
+        if (distance <= visible_radius) nearby.emplace_back(distance,peer);
+    }
+    const auto count = std::min(snapshot_limit,nearby.size());
+    std::partial_sort(nearby.begin(),nearby.begin()+count,nearby.end());
+    for (std::size_t i=0;i<count;++i) {
+        const auto peer = nearby[i].second;
+        const auto& presence = life_presence_.at(peer);
+        peers.push_back({{"id",peer},{"name",presence.name},{"tile",presence.tile}});
     }
     Json result={{"ok",true},{"life",generation},{"age",(generation==1?15:7)+lived/60000},
                  {"year",elapsed/60000},{"scene",scene},{"herbs",herbs},{"coins",coins},{"hp",hp},
@@ -1073,7 +1082,7 @@ Json Quest::life(std::int64_t id, std::uint64_t connection, const std::string& r
     tx.commit();
     world_seen_=now;
     for (auto player : departed) life_presence_.erase(player);
-    life_presence_.insert_or_assign(id,Presence{connection,now,std::move(closed)});
+    life_presence_.insert_or_assign(id,Presence{connection,now,std::move(closed),scene,tile,actor.text(12)});
     result["world_step_us"] = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-started).count();
     return result;
 }

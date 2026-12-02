@@ -7,6 +7,8 @@ var wire := Connection.new()
 var state := {}
 var drawn_tiles := {}
 var target_tiles := {}
+var crowd_offsets := {}
+var drawn_offsets := {}
 var profile := ""
 var busy := false
 var status := Label.new()
@@ -66,6 +68,7 @@ func _ready() -> void:
 	if "--verify-peer" in OS.get_cmdline_user_args(): print("peer test ready")
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--port="): wire.port = int(arg.trim_prefix("--port="))
+		if arg.begins_with("--host="): wire.host = arg.trim_prefix("--host=")
 		if arg.begins_with("--profile="): profile = arg.trim_prefix("--profile=")
 	if FileAccess.file_exists(profile):
 		wire.profile_token = FileAccess.get_file_as_string(profile).strip_edges()
@@ -82,6 +85,7 @@ func _ready() -> void:
 	story.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	story.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	story.add_theme_font_size_override("font_size",24)
+	story.z_index = 901
 	add_child(story)
 	add_child(story_timer)
 	story_timer.one_shot = true
@@ -89,6 +93,7 @@ func _ready() -> void:
 	alias.position = Vector2(515,700)
 	alias.size.x = 410
 	alias.placeholder_text = "江湖化名（回车保存）"
+	alias.z_index = 902
 	add_child(alias)
 	alias.hide()
 	alias.text_submitted.connect(rename_actor)
@@ -117,6 +122,10 @@ func verify_coop() -> void:
 		await act("look")
 		for peer in state.get("peers",[]):
 			if peer.name==other and state.scene=="trail":
+				var peer_key := "peer_%d" % int(peer.id)
+				if crowd_offsets[peer_key] == crowd_offsets["self"]:
+					get_tree().quit(1)
+					return
 				await get_tree().create_timer(1.0).timeout
 				await verify_key(KEY_E)
 				await act("look")
@@ -199,8 +208,12 @@ func act(verb: String) -> void:
 			target_tiles = {"self": float(reply.tile)}
 			for peer in reply.peers:
 				target_tiles["peer_%d" % int(peer.id)] = float(peer.tile)
+			spread_crowd(int(reply.get("self_id",0)))
 			for id in drawn_tiles.keys():
-				if not target_tiles.has(id): drawn_tiles.erase(id)
+				if not target_tiles.has(id):
+					drawn_tiles.erase(id)
+			for id in drawn_offsets.keys():
+				if not target_tiles.has(id): drawn_offsets.erase(id)
 			for id in target_tiles:
 				if not drawn_tiles.has(id): drawn_tiles[id] = target_tiles[id]
 			if state.get("tile") != reply.tile or state.get("scene") != reply.scene:
@@ -270,9 +283,29 @@ func show_actor(id: Variant, role: String, point: Vector2, walking: bool, small:
 	if walking:
 		actor.facing = (point - actor.position).normalized()
 	actor.position = point.round()
+	actor.z_index = clampi(roundi(point.y),1,899)
 	actor.visual_scale = 1.0 if small else 1.45
 	actor.role = role
 	actor.moving = walking
+
+func spread_crowd(self_id: int) -> void:
+	crowd_offsets.clear()
+	var groups := {}
+	for id in target_tiles:
+		var tile := int(target_tiles[id])
+		if not groups.has(tile): groups[tile] = []
+		groups[tile].append(id)
+	for group in groups.values():
+		group.sort_custom(func(a: String,b: String) -> bool:
+			var first := self_id if a=="self" else int(a.trim_prefix("peer_"))
+			var second := self_id if b=="self" else int(b.trim_prefix("peer_"))
+			return first < second)
+		var columns := mini(group.size(),5)
+		var rows := ceili(group.size()/5.0)
+		for index in group.size():
+			var row := floori(index/5.0)
+			var row_count := mini(columns,group.size()-row*5)
+			crowd_offsets[group[index]] = Vector2((index%5-(row_count-1)/2.0)*36,(row-(rows-1)/2.0)*30)
 
 func _process(delta: float) -> void:
 	if state.is_empty(): return
@@ -282,8 +315,9 @@ func _process(delta: float) -> void:
 	for id in target_tiles:
 		var moving: bool = drawn_tiles[id] != target_tiles[id]
 		drawn_tiles[id] = move_toward(float(drawn_tiles[id]),float(target_tiles[id]),7.0*delta)
-		var offset := Vector2.ZERO if id == "self" else Vector2(20,14)
-		show_actor(id,"player" if id=="self" else "visitor",route_position(route,drawn_tiles[id])+offset,moving,id=="self" and int(state.age)<13)
+		var offset: Vector2 = drawn_offsets.get(id,crowd_offsets[id])
+		drawn_offsets[id] = offset.move_toward(crowd_offsets[id],160.0*delta)
+		show_actor(id,"player" if id=="self" else "visitor",route_position(route,drawn_tiles[id])+drawn_offsets[id],moving,id=="self" and int(state.age)<13)
 	var locals := {
 		"courtyard":[["instructor",route[0]],["senior",route[2]],["disciple",route[4]]],
 		"market":[["merchant",route[3]],["porter",route[2]],["visitor",route[3]+Vector2(-60,-42)],["wheel_master",route[3]+Vector2(100,-25)]],

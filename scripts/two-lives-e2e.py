@@ -122,6 +122,16 @@ def run(binary, godot):
             assert returned.act("look")["life"] == 1
             with closing(sqlite3.connect(db)) as conn:
                 assert age_before == conn.execute("SELECT age_ms FROM life_actor WHERE player=(SELECT id FROM quest_players WHERE session_token=?)",(friend_token,)).fetchone()
+            with ExitStack() as crowd:
+                people = [Player(port) for _ in range(15)]
+                for resident in people:
+                    crowd.callback(resident.close)
+                    assert resident.act("trail")["ok"]
+                observer = people[-1]
+                assert len(observer.act("look")["peers"]) == 12
+                for _ in range(4):
+                    assert observer.act("right")["ok"]
+                assert observer.act("look")["peers"] == []
             if godot:
                 with closing(sqlite3.connect(db)) as conn:
                     conn.execute("UPDATE life_world SET ripe=0")

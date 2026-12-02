@@ -59,8 +59,8 @@ struct Reactor::Impl {
         Clock::time_point alarm{};
     };
 
-    Impl(std::uint16_t port, std::chrono::milliseconds chat_timeout, RequestHandler handler)
-        : io(make_reactor_platform(port)), handler(std::move(handler)), chat_timeout(chat_timeout) {}
+    Impl(std::uint16_t port, std::chrono::milliseconds chat_timeout, RequestHandler handler, const std::string& address)
+        : io(make_reactor_platform(port,address)), handler(std::move(handler)), chat_timeout(chat_timeout) {}
 
     void arm(std::uint64_t key, Connection& connection) {
         timers.erase({connection.alarm, key});
@@ -302,8 +302,8 @@ struct Reactor::Impl {
     std::deque<Task> completions;
 };
 
-Reactor::Reactor(std::uint16_t port, std::chrono::milliseconds chat_timeout, RequestHandler handler)
-    : impl_(std::make_unique<Impl>(port, chat_timeout, std::move(handler))) {}
+Reactor::Reactor(std::uint16_t port, std::chrono::milliseconds chat_timeout, RequestHandler handler, const std::string& address)
+    : impl_(std::make_unique<Impl>(port, chat_timeout, std::move(handler),address)) {}
 Reactor::~Reactor() {
     while (!impl_->connections.empty()) impl_->disconnect(impl_->connections.begin()->first);
 }

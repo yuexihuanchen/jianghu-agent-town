@@ -55,7 +55,7 @@ Fd make_signal_fd() {
     return Fd(signalfd(-1, &mask, SFD_NONBLOCK | SFD_CLOEXEC));
 }
 
-Fd make_listener(std::uint16_t port) {
+Fd make_listener(std::uint16_t port, const std::string& host) {
     Fd listener(socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0));
     int enabled = 1;
     if (setsockopt(listener.get(), SOL_SOCKET, SO_REUSEADDR, &enabled, sizeof(enabled)) < 0) {
@@ -63,7 +63,7 @@ Fd make_listener(std::uint16_t port) {
     }
     sockaddr_in address{};
     address.sin_family = AF_INET;
-    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (inet_pton(AF_INET,host.c_str(),&address.sin_addr)!=1) throw std::invalid_argument("invalid listen IPv4 address");
     address.sin_port = htons(port);
     if (bind(listener.get(), reinterpret_cast<const sockaddr*>(&address), sizeof(address)) < 0 ||
         listen(listener.get(), 128) < 0) {
@@ -74,7 +74,7 @@ Fd make_listener(std::uint16_t port) {
 
 class EpollPlatform final : public ReactorPlatform {
 public:
-    explicit EpollPlatform(std::uint16_t port) : listener_(make_listener(port)) {
+    EpollPlatform(std::uint16_t port, const std::string& host) : listener_(make_listener(port,host)) {
         watch(listener_->get(), listener_key, EPOLLIN, EPOLL_CTL_ADD);
         watch(wakeup_.get(), wakeup_key, EPOLLIN, EPOLL_CTL_ADD);
         watch(signals_.get(), shutdown_key, EPOLLIN, EPOLL_CTL_ADD);
@@ -164,8 +164,8 @@ void block_shutdown_signals() {
     if (status != 0) throw std::system_error(status, std::generic_category(), "block signals");
 }
 
-std::unique_ptr<ReactorPlatform> make_reactor_platform(std::uint16_t port) {
-    return std::make_unique<EpollPlatform>(port);
+std::unique_ptr<ReactorPlatform> make_reactor_platform(std::uint16_t port, const std::string& address) {
+    return std::make_unique<EpollPlatform>(port,address);
 }
 
 }  // namespace zhongnan

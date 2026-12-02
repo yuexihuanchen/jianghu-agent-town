@@ -22,7 +22,7 @@ bool retryable(const ErrorCode& error) {
 
 class PortablePlatform final : public ReactorPlatform {
 public:
-    explicit PortablePlatform(std::uint16_t port)
+    PortablePlatform(std::uint16_t port, const std::string& address)
         : listener_(context_), signals_(context_, SIGINT, SIGTERM) {
 #if defined(_WIN32) && defined(SIGBREAK)
         signals_.add(SIGBREAK);
@@ -31,7 +31,7 @@ public:
 #ifndef _WIN32
         listener_.set_option(asio::socket_base::reuse_address(true));
 #endif
-        listener_.bind(Tcp::endpoint(asio::ip::address_v4::loopback(), port));
+        listener_.bind(Tcp::endpoint(asio::ip::make_address_v4(address), port));
         listener_.listen(128);
         arm_listener();
         signals_.async_wait([this](const ErrorCode& error, int) {
@@ -165,8 +165,8 @@ void block_shutdown_signals() {
     // The portable backend installs its signal handlers via Asio.
 }
 
-std::unique_ptr<ReactorPlatform> make_reactor_platform(std::uint16_t port) {
-    return std::make_unique<PortablePlatform>(port);
+std::unique_ptr<ReactorPlatform> make_reactor_platform(std::uint16_t port, const std::string& address) {
+    return std::make_unique<PortablePlatform>(port,address);
 }
 
 }  // namespace zhongnan

@@ -35,7 +35,7 @@ class Reactor {
 public:
     using RequestHandler = std::function<void(std::shared_ptr<const Request>)>;
 
-    Reactor(std::uint16_t port, std::chrono::milliseconds chat_timeout, RequestHandler handler);
+    Reactor(std::uint16_t port, std::chrono::milliseconds chat_timeout, RequestHandler handler, const std::string& address);
     ~Reactor();
     Reactor(const Reactor&) = delete;
     Reactor& operator=(const Reactor&) = delete;

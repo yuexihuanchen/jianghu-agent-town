@@ -34,6 +34,9 @@ private:
         std::uint64_t connection;
         std::int64_t seen;
         std::shared_ptr<std::atomic<std::int64_t>> closed;
+        std::string scene;
+        std::int64_t tile;
+        std::string name;
     };
     std::map<std::int64_t, Presence> life_presence_;
     std::int64_t world_seen_ = 0;
