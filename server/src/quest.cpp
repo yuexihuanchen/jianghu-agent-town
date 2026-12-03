@@ -1015,6 +1015,7 @@ Json Quest::life(std::int64_t id, std::uint64_t connection, const std::string& r
     read_position.bind(1,id);
     read_position.row();
     auto tile=read_position.integer(0), revision=read_position.integer(1);
+    constexpr std::int64_t visible_radius = 2;
     if ((verb=="pick" || verb=="sell" || verb=="learn" || verb=="give" || verb=="watch" || verb=="risk") &&
         std::abs(tile-3)>1) return error("move_closer");
     std::string message;
@@ -1094,6 +1095,7 @@ Json Quest::life(std::int64_t id, std::uint64_t connection, const std::string& r
             start.write();
             rescue="wounded";
         }
+        if (verb=="find_sun" && rescue=="wounded") record_journey_event(db,id,"sun_injury",generation);
         if (verb=="rescue_sun") {
             if (rescue!="wounded") return error("rescue_closed");
             if (herbs==0) return error("herb_required");
@@ -1107,7 +1109,7 @@ Json Quest::life(std::int64_t id, std::uint64_t connection, const std::string& r
             rescue_memory="当年蒙你送药，老身记得这份情。";
             record_journey_event(db,id,"sun_witness",generation);
             for (const auto& [peer,presence] : life_presence_)
-                if (peer!=id && presence.scene=="tomb" && std::abs(presence.tile-4)<=1 &&
+                if (peer!=id && presence.scene=="tomb" && std::abs(presence.tile-4)<=visible_radius &&
                     (!presence.closed || !presence.closed->load()))
                     record_journey_event(db,peer,"sun_witness",presence.life);
         }
@@ -1119,8 +1121,12 @@ Json Quest::life(std::int64_t id, std::uint64_t connection, const std::string& r
         Statement report(db,"UPDATE sun_event SET reporter=? WHERE id=1 AND reporter IS NULL");
         report.bind(1,name);
         report.write();
-        if (sqlite3_changes(db)) reporter=name;
-        message="掌柜记下了你亲历的消息。";
+        if (sqlite3_changes(db)) {
+            reporter=name;
+            message="掌柜记下了你亲历的消息。";
+        } else {
+            message="掌柜说他已听说这件事。";
+        }
     } else if (verb=="recite" && scene=="courtyard" && tile<=1) {
         message=generation==1 ? "赵志敬：口诀倒背得熟。剑先搁着，看你师兄练。" :
                                 "赵志敬：小娃儿，先在廊下看着。";
@@ -1177,10 +1183,15 @@ Json Quest::life(std::int64_t id, std::uint64_t connection, const std::string& r
             message="山险断送了此生。你在山下一户人家醒来，又是孩童。";
         } else message="你从险坡滑落受伤，再往前可能丧命。";
     } else if (verb!="look") return error("life_action_unavailable");
-    Statement save(db,"UPDATE life_actor SET life=?,age_ms=?,scene=?,herbs=?,coins=?,hp=?,sword=?,fragment=?,family=?,helped=? WHERE player=?");
-    save.bind(1,generation); save.bind(2,lived); save.bind(3,scene); save.bind(4,herbs); save.bind(5,coins);
-    save.bind(6,hp); save.bind(7,sword); save.bind(8,fragment); save.bind(9,family); save.bind(10,helped);
-    save.bind(11,id); save.write();
+    if (generation!=actor.integer(0) || lived!=actor.integer(1) || scene!=actor.text(2) ||
+        herbs!=actor.integer(3) || coins!=actor.integer(4) || hp!=actor.integer(5) ||
+        sword!=actor.integer(6) || fragment!=actor.integer(7) || family!=actor.integer(8) ||
+        helped!=actor.integer(9)) {
+        Statement save(db,"UPDATE life_actor SET life=?,age_ms=?,scene=?,herbs=?,coins=?,hp=?,sword=?,fragment=?,family=?,helped=? WHERE player=?");
+        save.bind(1,generation); save.bind(2,lived); save.bind(3,scene); save.bind(4,herbs); save.bind(5,coins);
+        save.bind(6,hp); save.bind(7,sword); save.bind(8,fragment); save.bind(9,family); save.bind(10,helped);
+        save.bind(11,id); save.write();
+    }
     if (verb!="look") {
         Statement update_position(db,"UPDATE life_position SET tile=?,revision=? WHERE player=?");
         update_position.bind(1,tile);
@@ -1195,7 +1206,6 @@ Json Quest::life(std::int64_t id, std::uint64_t connection, const std::string& r
         store.write();
     }
     Json peers=Json::array();
-    constexpr std::int64_t visible_radius = 2;
     constexpr std::size_t snapshot_limit = 12;
     std::vector<std::pair<std::int64_t,std::int64_t>> nearby;
     for (const auto& [peer,presence] : life_presence_) {
@@ -1218,6 +1228,10 @@ Json Quest::life(std::int64_t id, std::uint64_t connection, const std::string& r
     if (scene=="tomb") {
         result["rescue"]=rescue;
         result["rescue_seconds"]=std::max<std::int64_t>(0,(deadline-elapsed+999)/1000);
+    }
+    if (scene=="tomb" || scene=="market") {
+        result["sun_knowledge"]=has_journey_event(db,id,"sun_witness",generation) ? "outcome" :
+            has_journey_event(db,id,"sun_injury",generation) ? "injury" : "none";
     }
     if (scene=="market" && !reporter.empty())
         result["sun_report"]="据"+reporter+"所说，孙婆婆"+(rescue=="saved" ? "获救了。" : "已经离世。");

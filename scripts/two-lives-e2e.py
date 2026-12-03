@@ -249,6 +249,17 @@ def check_daily_world(binary, expire):
             assert player.act("rescue_sun")["error"] == "rescue_closed"
             assert player.act("look")["herbs"] == 1
             return
+        finder = Player(port)
+        stack.callback(finder.close)
+        assert finder.act("trail")["ok"] and finder.act("tomb")["ok"]
+        assert finder.act("right")["ok"] and finder.act("right")["ok"]
+        assert finder.act("find_sun")["rescue"] == "wounded"
+        assert finder.act("trail")["ok"] and finder.act("market")["ok"]
+        near, far = Player(port), Player(port)
+        for resident in (near,far):
+            stack.callback(resident.close)
+            assert resident.act("trail")["ok"] and resident.act("tomb")["ok"]
+        assert far.act("left")["ok"]
         speaker = Player(port)
         stack.callback(speaker.close)
         with ThreadPoolExecutor(3) as pool:
@@ -260,8 +271,16 @@ def check_daily_world(binary, expire):
         witness = peer if rescuer is player else player
         assert witness.act("look")["herbs"] == 1
         assert witness.act("look")["rescue"] == "saved"
+        assert finder.act("look")["sun_knowledge"] == "injury"
+        assert finder.act("report_sun")["error"] == "witness_required"
+        assert near.act("look")["sun_knowledge"] == "outcome"
+        assert far.act("look")["sun_knowledge"] == "none"
         assert witness.act("trail")["ok"] and witness.act("market")["ok"]
         assert witness.act("report_sun")["ok"] and "获救" in witness.act("look")["sun_report"]
+        assert rescuer.act("trail")["ok"] and rescuer.act("market")["ok"]
+        assert "已听说" in rescuer.act("report_sun")["message"]
+        combined = player.send("life_chat",message="我卖过药吗？",life=1,npc="merchant")
+        assert "售药" in combined["message"] and "获救" in combined["message"]
         assert rescuer.act("trail")["ok"] and rescuer.act("risk")["ok"]
         born = rescuer.act("risk")
         rescuer.life = born["life"]
