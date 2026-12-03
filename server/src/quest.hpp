@@ -37,6 +37,7 @@ private:
         std::string scene;
         std::int64_t tile;
         std::string name;
+        std::int64_t life;
     };
     std::map<std::int64_t, Presence> life_presence_;
     std::int64_t world_seen_ = 0;

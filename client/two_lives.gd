@@ -55,7 +55,7 @@ const INTERACTIONS := {
 		3:[["journey:inspect_medicine","医棚点验"]],4:[["journey:deliver_medicine","交付药箱"],["talk:huang","问候黄蓉"]]},
 	"peach_island": {0:[["market","回市集"]],2:[["journey:read_landmark","向艄公问路"],["talk:boatman","问候艄公"]],
 		3:[["journey:read_stele","查看刻石"]],4:[["journey:explain_path","说出辨路法"],["talk:yaoshi","问候黄药师"]]},
-	"tomb": {0:[["trail","回山路"]],6:[["tomb_room","进入石室"]]},
+	"tomb": {0:[["trail","回山路"]],4:[["find_sun","查看墓外动静"]],6:[["tomb_room","进入石室"]]},
 	"tomb_room": {0:[["tomb","离开石室"]],3:[["talk","问候小龙女"]],4:[["rest","寒玉床调息"]]},
 	"village_lane": {0:[["market","回市集"]],1:[["home_yard_1","进林家院子"]],2:[["home_yard_2","进陈家院子"]],
 		4:[["home_yard_3","进沈家院子"]],5:[["home_yard_4","进陆家院子"]]},
@@ -77,7 +77,7 @@ var background: Texture2D = MAPS["courtyard"]
 var background_scene := "courtyard"
 
 func _ready() -> void:
-	get_window().title = "终南山 · 两世人生"
+	get_window().title = "终南山 · 江湖轮回"
 	get_viewport().size_changed.connect(fit_stage)
 	fit_stage()
 	add_child(wire)
@@ -274,10 +274,14 @@ func act(verb: String) -> void:
 			if state.get("tile") != reply.tile or state.get("scene") != reply.scene:
 				selection = 0
 			state = reply
-			if verb != "look" and not str(reply.message).is_empty(): say(str(reply.message))
+			if verb != "look" and not str(reply.message).is_empty():
+				say(str(reply.message),"孙婆婆" if verb=="greet_sun" and state.get("rescue")=="saved" else "")
 			render_state()
 		else:
-			say("药草还没长好。" if verb == "pick" else "此时无法这样做。")
+			var prompts := {"herb_required":"行囊里需要一株草药。","coins_required":"需要三文铜钱。",
+				"appointment_pending":"还没到约定时间。","rescue_closed":"救援已有结果。",
+				"witness_required":"你没有亲眼见到这件事的结果。","spar_required":"先等对方出招。"}
+			say(str(prompts.get(str(reply.get("error","")),"药草还没长好。" if verb == "pick" else "此时无法这样做。")))
 			if "--verify-peer" in OS.get_cmdline_user_args(): print("snapshot failure: ",reply.get("error"))
 	else:
 		status.text = "正在重新连接世界…"
@@ -362,8 +366,23 @@ func local_actions() -> Array:
 	var scene := str(state.get("scene","courtyard"))
 	var tile := int(state.get("tile",2))
 	if scene == "courtyard" and not str(state.get("stance","")).is_empty() and tile >= 2 and tile <= 4:
-		return [["duck","俯身"],["parry","格挡"]]
-	return interactions_for(scene).get(tile,[])
+		var moves := [["duck","俯身"],["parry","格挡"]]
+		if bool(state.get("sword",false)): moves.append(["counter","回锋反击"])
+		return moves
+	if scene=="tomb" and tile==4:
+		match str(state.get("rescue","unseen")):
+			"wounded": return [["rescue_sun","交药救治 · 余 %d 秒" % int(state.get("rescue_seconds",0))]]
+			"saved": return [["greet_sun","问候孙婆婆"]]
+			"lost": return [["greet_sun","看看墓前的灯"]]
+	var actions: Array = interactions_for(scene).get(tile,[]).duplicate()
+	if scene=="courtyard" and tile==4 and state.has("appointment"):
+		actions.append(["mentor","赴师兄之约"] if state.appointment==0 else ["mentor","晨课之约 · 余 %d 秒" % int(state.appointment)])
+	if scene=="market" and tile==3:
+		actions.append(["buy_herb","买一株草药 · 三文"])
+		actions.append(["report_sun","告知掌柜墓前见闻"])
+		if state.has("appointment"):
+			actions.append(["buyer","按约补货"] if state.appointment==0 else ["buyer","补货之约 · 余 %d 秒" % int(state.appointment)])
+	return actions
 
 func render_state() -> void:
 	var scene := str(state.scene)
@@ -399,6 +418,14 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		alias.grab_focus()
 		return
 	if alias.has_focus() or busy or state.is_empty(): return
+	if event.keycode == KEY_J and not event.echo:
+		var entry: Dictionary = state.get("journal",{})
+		var clue := "尚无待赴的约定。"
+		if not entry.is_empty():
+			clue = "去全真教练武场找清和师兄。" if entry.event=="mentor" else "带一株草药到市集找行商。"
+			if int(entry.seconds)>0: clue += " 约在 %d 秒后。" % int(entry.seconds)
+		say(clue,"手札")
+		return
 	var actions := local_actions()
 	if event.is_action("ui_left") or event.keycode == KEY_A: act("left")
 	elif event.is_action("ui_right") or event.keycode == KEY_D: act("right")
@@ -497,6 +524,8 @@ func _process(delta: float) -> void:
 		"market":[["merchant",route[3]],["porter",route[2]],["tea_keeper",route[3]+Vector2(-60,-42)],["wheel_master",route[3]+Vector2(100,-25)]],
 		"tomb_room":[["longnu",route[3]]],
 	}
+	if scene=="tomb" and state.get("rescue","unseen") in ["wounded","saved"]:
+		locals["tomb"] = [["sun",route[4]]]
 	for entry in locals.get(scene,[]):
 		present[entry[0]] = true
 		show_actor(entry[0],entry[0],entry[1]+Vector2(22,-30),false,false)
@@ -518,7 +547,7 @@ func _draw() -> void:
 	draw_rect(Rect2(0,0,1440,66),Color("#152124cf"))
 	draw_rect(Rect2(0,855,1440,45),Color("#152124dd"))
 	var font := ThemeDB.fallback_font
-	draw_string(font,Vector2(26,882),"← →  行走     E  互动     ↑ ↓  切换     F2  化名",HORIZONTAL_ALIGNMENT_LEFT,-1,17,Color("#e9d9b9"))
+	draw_string(font,Vector2(26,882),"← →  行走     E  互动     ↑ ↓  切换     J  手札     F2  化名",HORIZONTAL_ALIGNMENT_LEFT,-1,17,Color("#e9d9b9"))
 	var route: Array = ROUTES[visual_scene(scene)]
 	for tile in interactions_for(scene):
 		var point: Vector2 = route[tile]
@@ -529,6 +558,9 @@ func _draw() -> void:
 				var base := point+Vector2(stem,-9)
 				draw_line(base,base+Vector2(0,-16),Color("#4b6640"),3)
 				draw_rect(Rect2(base+Vector2(-5,-18),Vector2(9,6)),Color("#c6cd82"))
+		if scene=="tomb" and tile==4 and state.get("rescue","unseen") in ["saved","lost"]:
+			draw_circle(point+Vector2(-25,-12),10,Color("#f3ab5d65"))
+			draw_rect(Rect2(point+Vector2(-29,-16),Vector2(8,10)),Color("#d99855"))
 	var actions := local_actions()
 	if not state.is_empty() and not actions.is_empty():
 		var point: Vector2 = route[int(state.tile)]

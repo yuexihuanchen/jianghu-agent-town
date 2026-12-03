@@ -12,7 +12,7 @@ import time
 from uuid import uuid4
 import sys
 
-from smoke import ROOT, choose_port, read_frame, write_frame, running, wait_for_game
+from smoke import ROOT, choose_port, read_agent_port, read_frame, write_frame, running, wait_for_game
 
 
 class Player:
@@ -192,9 +192,104 @@ def run(binary, godot):
     print("PASS: concurrent harvest, replay, trade, two lives, fragment, offline age, RPC fallback and restart")
 
 
+def check_daily_world(binary, expire):
+    with tempfile.TemporaryDirectory(dir=ROOT / "build/life") as tmp, ExitStack() as stack:
+        db = Path(tmp) / "world.sqlite3"
+        port = choose_port()
+        env = os.environ | {"PYTHONPATH":str(binary.parent / "rpc-python"),"ZHONGNAN_AGENT_TIMEOUT_MS":"1000"}
+        mock = stack.enter_context(running([sys.executable,"-B",ROOT/"agent/rpc_server.py",
+                                           "--port","0","--delay-ms","350"],env=env))
+        agent_port = read_agent_port(mock)
+        service = stack.enter_context(running([binary,str(port),str(agent_port),db,"42"],env=env))
+        wait_for_game(service,port)
+        player, peer = Player(port), Player(port)
+        stack.callback(player.close)
+        stack.callback(peer.close)
+
+        def advance(milliseconds):
+            with closing(sqlite3.connect(db, timeout=3)) as connection:
+                connection.execute("UPDATE life_world SET elapsed=elapsed+?",(milliseconds,))
+                connection.commit()
+
+        assert player.act("trail")["ok"] and player.act("pick")["ok"]
+        with closing(sqlite3.connect(db, timeout=3)) as connection:
+            connection.execute("INSERT INTO life_journey SELECT id,'herbs_sold',1 FROM quest_players WHERE session_token=?",
+                               (player.token,))
+            connection.commit()
+        assert player.act("market")["ok"] and player.act("sell")["coins"] == 3
+        assert player.act("buyer")["error"] == "appointment_pending"
+        assert player.act("buy_herb")["herbs"] == 1
+        assert player.act("trail")["ok"] and player.act("courtyard")["ok"]
+        assert player.act("give")["ok"]
+        assert player.act("mentor")["error"] == "appointment_pending"
+        assert player.act("look")["journal"]["event"] == "buyer"
+        advance(61000)
+        assert player.act("mentor")["sword"]
+        assert player.act("spar")["ok"]
+        assert player.act("counter")["won"]
+        assert player.act("spar")["ok"]
+        advance(13000)
+        assert "晚" in player.act("counter")["message"]
+        assert player.act("trail")["ok"] and player.act("pick")["ok"] and player.act("market")["ok"]
+        assert player.act("buyer")["coins"] == 5
+        assert player.act("buy_herb")["herbs"] == 1
+        assert peer.act("trail")["ok"]
+        advance(31000)
+        assert peer.act("pick")["ok"]
+        assert peer.act("market")["ok"]
+        assert peer.act("report_sun")["error"] == "witness_required"
+        assert peer.act("trail")["ok"] and peer.act("tomb")["ok"]
+        assert player.act("trail")["ok"] and player.act("tomb")["ok"]
+        for resident in (player,peer):
+            assert resident.act("right")["ok"] and resident.act("right")["ok"]
+        assert player.act("find_sun")["rescue"] == "wounded"
+        if expire:
+            advance(120000)
+            assert peer.act("look")["rescue"] == "lost"
+            assert player.act("rescue_sun")["error"] == "rescue_closed"
+            assert player.act("look")["herbs"] == 1
+            return
+        speaker = Player(port)
+        stack.callback(speaker.close)
+        with ThreadPoolExecutor(3) as pool:
+            dialogue = pool.submit(speaker.send,"life_chat",message="今日怎么练剑？",life=1)
+            results = list(pool.map(lambda resident: resident.act("rescue_sun"),(player,peer)))
+            assert not dialogue.result()["degraded"]
+        assert sum(result["ok"] for result in results) == 1
+        rescuer = player if results[0]["ok"] else peer
+        witness = peer if rescuer is player else player
+        assert witness.act("look")["herbs"] == 1
+        assert witness.act("look")["rescue"] == "saved"
+        assert witness.act("trail")["ok"] and witness.act("market")["ok"]
+        assert witness.act("report_sun")["ok"] and "获救" in witness.act("look")["sun_report"]
+        assert rescuer.act("trail")["ok"] and rescuer.act("risk")["ok"]
+        born = rescuer.act("risk")
+        rescuer.life = born["life"]
+        assert rescuer.act(born["scene"].replace("room","yard"))["ok"]
+        for scene in ("village_lane","market","trail","tomb"):
+            assert rescuer.act(scene)["ok"]
+        assert rescuer.act("right")["ok"] and rescuer.act("right")["ok"]
+        assert "初见" in rescuer.act("greet_sun")["message"]
+        token = rescuer.token
+        for resident in (player,peer,speaker):
+            resident.close()
+        service.terminate()
+        service.wait(timeout=5)
+        next_port = choose_port()
+        restarted = stack.enter_context(running([binary,str(next_port),str(agent_port),db,"42"],env=env))
+        wait_for_game(restarted,next_port)
+        returned = Player(next_port,token)
+        stack.callback(returned.close)
+        snapshot = returned.act("look")
+        assert snapshot["life"] == born["life"] and snapshot["rescue"] == "saved"
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("server", type=Path)
     parser.add_argument("--godot", type=Path)
     args = parser.parse_args()
     run(args.server.resolve(), args.godot.resolve() if args.godot else None)
+    for expire in (False,True):
+        check_daily_world(args.server.resolve(),expire)
+    print("PASS: practice, two follow-ups, shared rescue, expiry, witness report and rebirth")

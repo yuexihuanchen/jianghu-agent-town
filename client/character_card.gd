@@ -3,6 +3,7 @@ extends CanvasLayer
 const Actor := preload("res://courtyard_actor.gd")
 # name, identity, introduction, arts, manuals, strength tier
 const PEOPLE := {
+	"sun": ["孙婆婆","古墓 · 老人","照拂古墓里的人，也愿意护着独自上山的孩子。","","","未显露"],
 	"instructor": ["赵志敬","全真教道士","主持重阳宫晨课，重门规，要求少年杨过先背口诀。","全真剑法、全真内功","", "高手"],
 	"senior": ["清和师兄","全真教弟子","常在庭院拆招，肯让留心观察的师弟跟着练剑。","全真剑法","", "熟练"],
 	"disciple": ["明远师兄","全真教弟子","守着演武场，愿意陪新人过招，点到即止。","全真剑法","", "熟练"],

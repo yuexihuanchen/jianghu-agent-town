@@ -303,7 +303,8 @@ private:
             turn.npc=npc.value_or(resident->second.front());
             turn.message=*message;
             turn.quest_state=before->at("life")==1 ? "少年杨过" : "当地孩童";
-            const std::string fact=turn.npc=="merchant" && before->value("sold_herbs",false) ? "我见过这位客人售药。" :
+            const std::string fact=turn.npc=="merchant" && before->contains("sun_report") ? before->at("sun_report").get<std::string>() :
+                turn.npc=="merchant" && before->value("sold_herbs",false) ? "我见过这位客人售药。" :
                 scene=="courtyard" && before->value("helped",0)>0 ? "我记得这位客人给师兄送药。" :
                 scene=="tomb_room" ? "小龙女在石室里第一次问起这位来客的来意。" : "尚无交往记录。";
             turn.history.push_back("我亲历或获报的事："+turn.quest_state+"。"+fact);

@@ -607,6 +607,11 @@ Quest::Quest(const char* path, std::optional<std::uint32_t> world_seed) {
     seed.write();
     execute(handle,"CREATE TABLE IF NOT EXISTS life_journey(player INTEGER NOT NULL, event TEXT NOT NULL,"
                    "life INTEGER NOT NULL, PRIMARY KEY(player,life,event));");
+    execute(handle,"CREATE TABLE IF NOT EXISTS life_appointments(player INTEGER NOT NULL,life INTEGER NOT NULL,"
+                   "event TEXT NOT NULL,due INTEGER NOT NULL,PRIMARY KEY(player,life,event));"
+                   "CREATE TABLE IF NOT EXISTS sun_event(id INTEGER PRIMARY KEY,outcome TEXT NOT NULL,deadline INTEGER NOT NULL,"
+                   "rescuer INTEGER,rescuer_life INTEGER,rescuer_name TEXT,reporter TEXT);"
+                   "INSERT OR IGNORE INTO sun_event(id,outcome,deadline) VALUES(1,'unseen',0);");
     schema.commit();
 }
 
@@ -985,6 +990,24 @@ Json Quest::life(std::int64_t id, std::uint64_t connection, const std::string& r
     auto hp=actor.integer(5), sword=actor.integer(6), fragment=actor.integer(7), family=actor.integer(8), helped=actor.integer(9);
     auto elapsed=actor.integer(10), ripe=actor.integer(11);
     auto scene=actor.text(2);
+    const auto name=actor.text(12).empty() ? (generation==1 ? "杨过" : "一位旅人") : actor.text(12);
+    const auto schedule = [&](const std::string& event,std::int64_t due) {
+        Statement appointment(db,"INSERT OR IGNORE INTO life_appointments VALUES(?,?,?,?)");
+        appointment.bind(1,id);
+        appointment.bind(2,generation);
+        appointment.bind(3,event);
+        appointment.bind(4,due);
+        appointment.write();
+        return sqlite3_changes(db) != 0;
+    };
+    const auto appointment = [&](const std::string& event) -> std::optional<std::int64_t> {
+        Statement query(db,"SELECT due FROM life_appointments WHERE player=? AND life=? AND event=?");
+        query.bind(1,id);
+        query.bind(2,generation);
+        query.bind(3,event);
+        if (query.row()) return query.integer(0);
+        return {};
+    };
     Statement position(db,"INSERT OR IGNORE INTO life_position(player) VALUES(?)");
     position.bind(1,id);
     position.write();
@@ -1002,6 +1025,27 @@ Json Quest::life(std::int64_t id, std::uint64_t connection, const std::string& r
     std::string stance=bout.row() ? bout.text(0) : "";
     const auto previous_stance=stance;
     if (verb != "look" && input["life"] != generation) return error("stale_life");
+    std::string rescue;
+    std::int64_t deadline=0;
+    std::string rescue_memory;
+    std::string reporter;
+    if (scene=="tomb" || scene=="market" || verb=="tomb") {
+        Statement event(db,"SELECT outcome,deadline,rescuer,rescuer_life,rescuer_name,reporter FROM sun_event WHERE id=1");
+        event.row();
+        rescue=event.text(0);
+        deadline=event.integer(1);
+        reporter=event.text(5);
+        if (rescue=="wounded" && elapsed>=deadline) {
+            execute(db,"UPDATE sun_event SET outcome='lost' WHERE id=1");
+            rescue="lost";
+        }
+        if (rescue=="saved") {
+            rescue_memory=event.integer(2)==id && event.integer(3)==generation ?
+                "当年蒙你送药，老身记得这份情。" : "老身曾蒙"+event.text(4)+"相救。小友，我们今日是初见。";
+            if (event.integer(2)!=id && has_journey_event(db,id,"sun_witness",generation))
+                rescue_memory="上次你也在墓前。老身现在已能提灯走动了，多谢惦记。";
+        }
+    }
     if (verb=="trail" || verb=="courtyard" || verb=="market" || verb=="tomb" || verb=="tomb_room" || is_remote(verb) || dwelling(verb)) {
         if (!life_adjacent(scene,verb)) return error("use_mountain_trail");
         if (scene != verb) stance.clear();
@@ -1019,8 +1063,64 @@ Json Quest::life(std::int64_t id, std::uint64_t connection, const std::string& r
     } else if (verb=="sell" && scene=="market" && herbs>0) {
         --herbs; coins+=3; message="掌柜付了三枚铜钱。";
         record_journey_event(db,id,"herbs_sold",generation);
+        if (schedule("buyer",elapsed+60000)) {
+            message+=" 他请你下一轮带一株药来补货。";
+        }
+    } else if (verb=="buy_herb" && scene=="market" && std::abs(tile-3)<=1) {
+        if (coins<3) return error("coins_required");
+        coins-=3;
+        ++herbs;
+        message="你买下一株药草。";
+    } else if (((verb=="buyer" && scene=="market") || (verb=="mentor" && scene=="courtyard")) && std::abs(tile-3)<=1) {
+        const auto due=appointment(verb);
+        if (!due || elapsed<*due) return error("appointment_pending");
+        const auto event=verb+"_completed";
+        if (verb=="buyer" && herbs==0) return error("herb_required");
+        if (!record_journey_event(db,id,event,generation)) return error("appointment_complete");
+        if (verb=="buyer") {
+            --herbs; coins+=5; message="掌柜认出了你，按约付给你五枚铜钱补货。";
+        } else if (generation==1 || lived>=9*60000) {
+            sword=1; message="师兄腕伤已好，亲手教你一式回锋。此后切磋可用回锋应对低刺。";
+        } else return error("life_action_unavailable");
     } else if (verb=="give" && scene=="courtyard" && herbs>0) {
         --herbs; ++helped; message="师兄收下药草，记住了你的恩情。";
+        if (schedule("mentor",elapsed+60000)) message+=" 他请你在下一轮晨课后回来。";
+    } else if (scene=="tomb" && std::abs(tile-4)<=1 &&
+               (verb=="find_sun" || verb=="rescue_sun" || verb=="greet_sun")) {
+        if (verb=="find_sun" && rescue=="unseen") {
+            deadline=elapsed+120000;
+            Statement start(db,"UPDATE sun_event SET outcome='wounded',deadline=? WHERE id=1");
+            start.bind(1,deadline);
+            start.write();
+            rescue="wounded";
+        }
+        if (verb=="rescue_sun") {
+            if (rescue!="wounded") return error("rescue_closed");
+            if (herbs==0) return error("herb_required");
+            --herbs;
+            Statement save_rescue(db,"UPDATE sun_event SET outcome='saved',rescuer=?,rescuer_life=?,rescuer_name=? WHERE id=1");
+            save_rescue.bind(1,id);
+            save_rescue.bind(2,generation);
+            save_rescue.bind(3,name);
+            save_rescue.write();
+            rescue="saved";
+            rescue_memory="当年蒙你送药，老身记得这份情。";
+            record_journey_event(db,id,"sun_witness",generation);
+            for (const auto& [peer,presence] : life_presence_)
+                if (peer!=id && presence.scene=="tomb" && std::abs(presence.tile-4)<=1 &&
+                    (!presence.closed || !presence.closed->load()))
+                    record_journey_event(db,peer,"sun_witness",presence.life);
+        }
+        if (rescue=="lost") record_journey_event(db,id,"sun_witness",generation);
+        message=rescue=="wounded" ? "孙婆婆受伤了，快带一株药来。" :
+                rescue=="lost" ? "墓前留下了一盏灯。你来迟一步，孙婆婆已经离世。" : rescue_memory;
+    } else if (verb=="report_sun" && scene=="market" && std::abs(tile-3)<=1) {
+        if (!has_journey_event(db,id,"sun_witness",generation)) return error("witness_required");
+        Statement report(db,"UPDATE sun_event SET reporter=? WHERE id=1 AND reporter IS NULL");
+        report.bind(1,name);
+        report.write();
+        if (sqlite3_changes(db)) reporter=name;
+        message="掌柜记下了你亲历的消息。";
     } else if (verb=="recite" && scene=="courtyard" && tile<=1) {
         message=generation==1 ? "赵志敬：口诀倒背得熟。剑先搁着，看你师兄练。" :
                                 "赵志敬：小娃儿，先在廊下看着。";
@@ -1039,17 +1139,28 @@ Json Quest::life(std::int64_t id, std::uint64_t connection, const std::string& r
                 generation==1 ? "杨过，今日准备往哪里去？" : "小友，今日可有见闻？";
     } else if (verb=="learn" && scene=="courtyard" && (generation==1 || lived>=9*60000)) {
         sword=1; message="师父点拨，你学会一式重阳剑法。";
-    } else if ((verb=="spar" || verb=="duck" || verb=="parry") && scene=="courtyard") {
+    } else if ((verb=="spar" || verb=="duck" || verb=="parry" || verb=="counter") && scene=="courtyard") {
         if (std::abs(tile-3)>1) return error("move_closer");
         if (verb=="spar") {
             if (!stance.empty()) return error("spar_in_progress");
             stance = revision%2==0 ? "high" : "low";
+            Statement window(db,"INSERT OR REPLACE INTO life_appointments VALUES(?,?, 'spar', ?)");
+            window.bind(1,id);
+            window.bind(2,generation);
+            window.bind(3,elapsed+12000);
+            window.write();
             message = stance=="high" ? "师兄抬剑横扫，试着俯身避过。" : "师兄压低剑尖刺来，试着格开。";
         } else {
             if (stance.empty()) return error("spar_required");
-            won = (stance=="high" && verb=="duck") || (stance=="low" && verb=="parry");
+            if (verb=="counter" && !sword) return error("skill_required");
+            won = (stance=="high" && (verb=="duck" || verb=="counter")) || (stance=="low" && verb=="parry") ||
+                  (verb=="counter" && has_journey_event(db,id,"mentor_completed",generation));
+            const bool late=elapsed>=appointment("spar").value_or(elapsed+1);
+            if (late) won=false;
             stance.clear();
-            message = won ? "你接住来招，师兄收剑认输。" : "师兄点到即止，示意你看清起手再试。";
+            message = late ? "出手晚了，师兄已经收剑。可再切磋一场。" :
+                won ? (verb=="counter" ? "你借来势回锋，师兄收剑认输。" : "你接住来招，师兄收剑认输。") :
+                "这一式应对错了。师兄点到即止，示意你看清起手再试。";
         }
     } else if (verb=="watch" && scene=="courtyard") {
         memory=fragment!=0; fragment=0;
@@ -1104,11 +1215,32 @@ Json Quest::life(std::int64_t id, std::uint64_t connection, const std::string& r
                  {"sword",sword},{"family",family},{"ripe",elapsed>=ripe},{"memory",memory},{"stance",stance},{"won",won},
                  {"peers",peers},{"message",message},{"helped",helped},{"tile",tile},{"revision",revision}};
     if (verb=="look" && scene=="market") result["sold_herbs"] = has_journey_event(db,id,"herbs_sold",generation);
+    if (scene=="tomb") {
+        result["rescue"]=rescue;
+        result["rescue_seconds"]=std::max<std::int64_t>(0,(deadline-elapsed+999)/1000);
+    }
+    if (scene=="market" && !reporter.empty())
+        result["sun_report"]="据"+reporter+"所说，孙婆婆"+(rescue=="saved" ? "获救了。" : "已经离世。");
+    if (scene=="market" || scene=="courtyard") {
+        const std::string topic=scene=="market" ? "buyer" : "mentor";
+        if (auto due=appointment(topic); due && !has_journey_event(db,id,topic+"_completed",generation))
+            result["appointment"]=std::max<std::int64_t>(0,(*due-elapsed+999)/1000);
+    }
+    Statement journal(db,"SELECT a.event,a.due FROM life_appointments a WHERE a.player=? AND a.life=? "
+                         "AND a.event IN ('mentor','buyer') AND NOT EXISTS "
+                         "(SELECT 1 FROM life_journey j WHERE j.player=a.player AND j.life=a.life "
+                         "AND j.event=a.event||'_completed') ORDER BY a.due,a.event LIMIT 1");
+    journal.bind(1,id);
+    journal.bind(2,generation);
+    if (journal.row()) {
+        const auto remaining=std::max<std::int64_t>(0,(journal.integer(1)-elapsed+999)/1000);
+        result["journal"]={{"event",journal.text(0)},{"seconds",remaining}};
+    }
     if (verb!="look") save_request(db,id,request,"life",input,result);
     tx.commit();
     world_seen_=now;
     for (auto player : departed) life_presence_.erase(player);
-    life_presence_.insert_or_assign(id,Presence{connection,now,std::move(closed),scene,tile,actor.text(12)});
+    life_presence_.insert_or_assign(id,Presence{connection,now,std::move(closed),scene,tile,actor.text(12),generation});
     result["world_step_us"] = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-started).count();
     return result;
 }

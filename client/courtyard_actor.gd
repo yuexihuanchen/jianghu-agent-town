@@ -10,6 +10,7 @@ const ROLES := {
 	"senior": Vector2i(0,3), "disciple": Vector2i(1,3), "tea_keeper": Vector2i(2,3), "merchant": Vector2i(3,3),
 	"porter": Vector2i(0,4), "boatman": Vector2i(1,4), "valley_guest": Vector2i(2,4), "visitor": Vector2i(3,4),
 	"traveller": Vector2i(3,4),
+	"sun": Vector2i(2,3),
 }
 static var hit_image: Image
 
