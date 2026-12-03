@@ -74,7 +74,9 @@ python benchmarks/two-lives.py build/lan/zhongnan_server.exe --mixed --seconds 1
 
 需要运行 Agent 所需的 Python 依赖。记录同时包含每种操作的成功率、P95/P99、最大快照人数及服务端 CPU 和内存。两轮数据见[逐档测试](../benchmarks/runs/two-lives-lan-mixed-windows.json)和[边界复测](../benchmarks/runs/two-lives-lan-mixed-repeat-windows.json)。
 
-本机 Windows 两轮测试中，64 人档全部成功。15 秒复测中，3,424 次操作全部成功，移动 P99 为 39.31 ms，切磋 P99 为 39.94 ms，对话 P99 为 438 ms。80 和 96 人档出现 `busy` 拒绝。64 人是这套负载下已验证的最高通过档，团队实际使用还需验证不同硬件、网络、真实模型和更长的持续时间。
+早期局域网版本在本机 Windows 的 64 人档完成了 3,424 次操作，移动 P99 为 39.31 ms。80 和 96 人档出现 `busy` 拒绝。
+
+加入晨课、补货约定和古墓救援后，本机 Windows 的最新 64 人档两轮都完成了所有操作。8 秒负载下移动 P99 为 27.72 ms，15 秒负载下移动 P99 为 757.81 ms。只测了本机和 Mock Agent，64 人档的尾延迟仍有明显波动。两轮数据分别记录了请求成功率、各类操作延迟及服务端资源用量。见[最新版记录](../benchmarks/runs/jianghu-daily-final-mixed-windows.json)和[改动期间的记录](../benchmarks/runs/jianghu-daily-mixed-windows.json)。
 
 创建测试世界时可向服务端传第四个参数 `WORLD_SEED`。例如种子 `42` 的首次重生落在陈家。已有世界从存档继续使用自身随机状态。固定种子版测试两台客户端同抢一株草药，并检查各自背包合计为一株。最新[固定种子测量结果](../benchmarks/runs/two-lives-seeded-windows.json)包含对应提交与四组负载。
 
