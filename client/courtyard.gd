@@ -15,9 +15,10 @@ const ENTRY := Vector2(350, 518)
 const TEACHER := Vector2(350, 383)
 const STUDENT := Vector2(745, 368)
 const DUEL_ENTRY := Vector2(641, 430)
-const SENIOR := Vector2(522, 334)
+const SENIOR := Vector2(492, 322)
+const MARKET_KEEPER := Vector2(762, 396)
 const ROUTE_POINTS := {
-	"courtyard": {"sword_rack": Vector2(612, 368), "gate_out": Vector2(500, 558)},
+	"courtyard": {"sword_rack": Vector2(638, 336), "gate_out": Vector2(500, 558)},
 	"trail": {"gate_in": Vector2(500, 207), "tomb_path": Vector2(173, 452), "market_path": Vector2(847, 422)},
 	"tomb_room": {"leave_chamber": Vector2(300, 520)},
 	"tomb": {"enter_chamber": Vector2(565, 391), "return_path": Vector2(296, 521)},
@@ -33,11 +34,10 @@ const MARKET_EXIT_TITLES := {
 const ROUTE_TITLES := {"sword_rack": "全真兵器架", "enter_chamber": "推开石门", "leave_chamber": "出石室", "gate_out": "出全真山门", "gate_in": "回全真教内院",
 	"tomb_path": "← 古墓山径", "market_path": "下山市街 →", "return_path": "返回山门外"}
 const STREET_WALKERS := [
-	[Vector2(175, 409), Vector2(602, 449), 0.10],
-	[Vector2(187, 501), Vector2(702, 493), 0.73],
-	[Vector2(366, 381), Vector2(783, 457), 0.45],
-	[Vector2(312, 538), Vector2(791, 537), 0.35],
-	[Vector2(484, 412), Vector2(877, 475), 0.95]
+	[Vector2(185, 368), Vector2(520, 362), 0.15],
+	[Vector2(215, 512), Vector2(420, 518), 0.72],
+	[Vector2(620, 355), Vector2(875, 375), 0.45],
+	[Vector2(655, 528), Vector2(835, 488), 0.35],
 ]
 const RADIUS := 92.0
 const SPEED := 232.0
@@ -50,6 +50,7 @@ var senior: CharacterBody2D
 var visitor: CharacterBody2D
 var scene := "courtyard"
 var meditating := false
+var force_wheel_master := false
 var nearby := ""
 var action_pending := ""
 var action_flash := 0.0
@@ -66,11 +67,14 @@ var floor_art: Sprite2D
 var trail_art: Sprite2D
 var scene_walls := {}
 var route_layers := {}
+var marker_tags := {}
+var marker_beacon: Control
 var street_walkers: Array[CharacterBody2D] = []
 const WHEEL_ENTRY := Vector2(861, 398)
 var wheel_master: CharacterBody2D
 var rival: CharacterBody2D
 var wheel_warning := 0.0
+var wheel_escape_cooldown := 0.0
 var market_roll := RandomNumberGenerator.new()
 var huashan_visits := 0
 var huashan_demo := 0.0
@@ -79,6 +83,8 @@ var route_points := {}
 var street_time := 0.0
 var arena: Line2D
 var cue: Label
+var target_id := ""
+var target_glyph := ""
 
 
 func _ready() -> void:
@@ -146,7 +152,7 @@ func _ready() -> void:
 		var walker := add_actor("merchant" if i % 2 == 0 else "traveller", Vector2.ZERO, "")
 		walker.collision_layer = 0
 		walker.collision_mask = 0
-		walker.visual_scale = 0.78 + float(i % 3) * 0.07
+		walker.visual_scale = 0.76 + float(i % 2) * 0.06
 		walker.hide()
 		street_walkers.append(walker)
 	wheel_master = add_actor("wheel_master", WHEEL_ENTRY, "金轮法王")
@@ -154,7 +160,7 @@ func _ready() -> void:
 	rival = disciple
 	for npc in Journeys.PEOPLE:
 		var person: Array = Journeys.PEOPLE[npc]
-		var actor := add_actor("visitor" if npc in ["ouyang", "guzhu", "merchant"] else "senior", person[2], person[0])
+		var actor := add_actor(npc, person[2], person[0])
 		set_actor_location(actor, person[2], false)
 		actor.collision_layer = 0
 		actor.collision_mask = 0
@@ -169,25 +175,22 @@ func _ready() -> void:
 	for area in route_points:
 		var layer := Node2D.new()
 		world.add_child(layer)
+		marker_tags[area] = {}
 		for role in route_points[area]:
-			add_marker(layer, route_points[area][role], marker_title(area, role))
-		if area == "courtyard":
-			var rack: Vector2 = route_points[area]["sword_rack"]
-			for offset in [-18, 0, 18]:
-				var blade := Line2D.new()
-				blade.width = 4
-				blade.default_color = Color("#cfaa74")
-				blade.points = PackedVector2Array([rack + Vector2(offset, -45), rack + Vector2(offset + 5, -10)])
-				layer.add_child(blade)
-				var hilt := Line2D.new()
-				hilt.width = 3
-				hilt.default_color = Color("#614333")
-				hilt.points = PackedVector2Array([rack + Vector2(offset - 6, -37), rack + Vector2(offset + 7, -38)])
-				layer.add_child(hilt)
+			var pos: Vector2 = route_points[area][role]
+			if role == "sword_rack":
+				draw_sword_rack(layer, pos)
+			elif role in Journeys.LANDMARKS:
+				draw_landmark_prop(layer, role, pos)
+			marker_tags[area][role] = add_marker(layer, pos, marker_title(area, role), role in Journeys.LANDMARKS or role == "sword_rack")
 		layer.visible = scene == area
 		route_layers[area] = layer
+
+	marker_beacon = _make_marker_beacon()
+	world.add_child(marker_beacon)
+
 	cue = Label.new()
-	cue.add_theme_font_size_override("font_size", 19)
+	cue.add_theme_font_size_override("font_size", 18)
 	cue.add_theme_color_override("font_color", Color("#fff2c8"))
 	cue.add_theme_color_override("font_shadow_color", Color("#321710"))
 	cue.add_theme_constant_override("shadow_offset_x", 2)
@@ -198,6 +201,122 @@ func _ready() -> void:
 	resized.connect(fit_world)
 	fit_world()
 	update_nearby()
+
+
+func draw_sword_rack(layer: Node2D, rack: Vector2) -> void:
+	var wood := Color("#6b4a33")
+	var dark_wood := Color("#462f20")
+	# Base feet and vertical posts.
+	for sx in [-26, 26]:
+		var post := Line2D.new()
+		post.width = 4
+		post.default_color = dark_wood
+		post.points = PackedVector2Array([rack + Vector2(sx, -48), rack + Vector2(sx, -10)])
+		layer.add_child(post)
+	var crossbar := Line2D.new()
+	crossbar.width = 4
+	crossbar.default_color = wood
+	crossbar.points = PackedVector2Array([rack + Vector2(-28, -38), rack + Vector2(28, -38)])
+	layer.add_child(crossbar)
+	var base := Line2D.new()
+	base.width = 5
+	base.default_color = dark_wood
+	base.points = PackedVector2Array([rack + Vector2(-30, -10), rack + Vector2(30, -10)])
+	layer.add_child(base)
+	for offset in [-15, 0, 15]:
+		var blade := Line2D.new()
+		blade.width = 3.5
+		blade.default_color = Color("#d8b67b")
+		blade.points = PackedVector2Array([rack + Vector2(offset, -49), rack + Vector2(offset + 2, -13)])
+		layer.add_child(blade)
+		var hilt := Line2D.new()
+		hilt.width = 3
+		hilt.default_color = Color("#5b3a29")
+		hilt.points = PackedVector2Array([rack + Vector2(offset - 5, -42), rack + Vector2(offset + 5, -42)])
+		layer.add_child(hilt)
+
+
+func draw_landmark_prop(layer: Node2D, role: String, pos: Vector2) -> void:
+	var prop := Polygon2D.new()
+	var accent := Polygon2D.new()
+	if role == "find_manifest":
+		prop.polygon = PackedVector2Array([pos + Vector2(-16, -28), pos + Vector2(16, -28), pos + Vector2(18, -10), pos + Vector2(-18, -10)])
+		prop.color = Color("#8f6940")
+		accent.polygon = PackedVector2Array([pos + Vector2(-6, -32), pos + Vector2(8, -32), pos + Vector2(8, -22), pos + Vector2(-6, -22)])
+		accent.color = Color("#f4e8c9")
+	elif role == "inspect_medicine":
+		prop.polygon = PackedVector2Array([pos + Vector2(-18, -28), pos + Vector2(18, -28), pos + Vector2(18, -10), pos + Vector2(-18, -10)])
+		prop.color = Color("#5d4330")
+		accent.polygon = PackedVector2Array([pos + Vector2(-5, -24), pos + Vector2(5, -24), pos + Vector2(5, -14), pos + Vector2(-5, -14)])
+		accent.color = Color("#c84c38")
+	elif role == "read_stele":
+		prop.polygon = PackedVector2Array([pos + Vector2(-11, -44), pos + Vector2(11, -44), pos + Vector2(13, -10), pos + Vector2(-13, -10)])
+		prop.color = Color("#6a736e")
+		accent.polygon = PackedVector2Array([pos + Vector2(-6, -38), pos + Vector2(6, -38), pos + Vector2(6, -18), pos + Vector2(-6, -18)])
+		accent.color = Color("#8fa197")
+	else:
+		prop.polygon = PackedVector2Array([pos + Vector2(-9, -38), pos + Vector2(9, -38), pos + Vector2(11, -10), pos + Vector2(-11, -10)])
+		prop.color = Color("#5e645b")
+		accent.polygon = PackedVector2Array([pos + Vector2(-5, -34), pos + Vector2(5, -34), pos + Vector2(5, -24), pos + Vector2(-5, -24)])
+		accent.color = Color("#f4c56a")
+	layer.add_child(prop)
+	layer.add_child(accent)
+
+
+func _make_marker_beacon() -> Control:
+	var badge := PanelContainer.new()
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color("#b84330")
+	style.border_color = Color("#f1cc78")
+	style.set_border_width_all(2)
+	style.set_corner_radius_all(12)
+	style.content_margin_left = 7
+	style.content_margin_right = 7
+	style.content_margin_top = 1
+	style.content_margin_bottom = 1
+	badge.add_theme_stylebox_override("panel", style)
+	var text := Label.new()
+	text.name = "Glyph"
+	text.text = "！"
+	text.add_theme_font_size_override("font_size", 14)
+	text.add_theme_color_override("font_color", Color("#fff5d6"))
+	badge.add_child(text)
+	badge.hide()
+	return badge
+
+
+func set_target_beacon(next_id: String, glyph: String) -> void:
+	target_id = next_id
+	target_glyph = glyph
+	for actor in [instructor, disciple, senior, visitor, wheel_master]:
+		actor.beacon = ""
+	for npc in journey_people:
+		journey_people[npc].beacon = ""
+	if not glyph.is_empty() and not next_id.is_empty():
+		match next_id:
+			"instructor": instructor.beacon = glyph
+			"disciple": disciple.beacon = glyph
+			"senior": senior.beacon = glyph
+			"visitor": visitor.beacon = glyph
+			"wheel_master": wheel_master.beacon = glyph
+			_:
+				if journey_people.has(next_id):
+					journey_people[next_id].beacon = glyph
+	update_marker_beacon()
+
+
+func update_marker_beacon() -> void:
+	if marker_beacon == null:
+		return
+	var tags: Dictionary = marker_tags.get(scene, {})
+	if target_glyph.is_empty() or not tags.has(target_id):
+		marker_beacon.hide()
+		return
+	var tag: Label = tags[target_id]
+	var bob := sin(Time.get_ticks_msec() * 0.006) * 3.0
+	marker_beacon.get_node("Glyph").text = target_glyph
+	marker_beacon.position = Vector2(tag.position.x + tag.size.x * 0.5 - 12.0, tag.position.y - 26.0 + bob)
+	marker_beacon.show()
 
 
 func fit_world() -> void:
@@ -239,19 +358,35 @@ func add_actor(role: String, at: Vector2, title: String) -> CharacterBody2D:
 	var tag := Label.new()
 	tag.text = title
 	tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	tag.position = Vector2(-65, 18)
-	tag.size.x = 130
 	tag.add_theme_font_override("font", get_theme_default_font())
-	tag.add_theme_font_size_override("font_size", 18)
-	tag.add_theme_color_override("font_color", Color("#fff3d8"))
+	tag.add_theme_font_size_override("font_size", 15)
+	tag.add_theme_color_override("font_color", Color("#fff5df"))
+	var palette: Array = Actor.PALETTES.get(role, Actor.PALETTES["player"])
 	var background := StyleBoxFlat.new()
-	background.bg_color = Color("#26332ae8") if role != "player" else Color("#73362de8")
+	background.bg_color = Color("#1e2924e6") if role != "player" else Color("#783228ee")
+	background.border_color = Color(palette[4], 0.78) if role != "player" else Color("#e6c486")
+	background.set_border_width_all(1)
+	background.set_corner_radius_all(6)
+	background.content_margin_left = 9
+	background.content_margin_right = 9
 	background.content_margin_top = 2
 	background.content_margin_bottom = 2
 	tag.add_theme_stylebox_override("normal", background)
 	body.add_child(tag)
 	tag.name = "Title"
+	tag.reset_size()
+	tag.position = Vector2(-tag.size.x * 0.5, 16)
 	return body
+
+
+func recenter_title(actor: CharacterBody2D, title: String) -> void:
+	var tag := actor.get_node_or_null("Title") as Label
+	if tag == null:
+		return
+	tag.text = title
+	tag.size = Vector2.ZERO
+	tag.reset_size()
+	tag.position = Vector2(-tag.size.x * 0.5, 16)
 
 
 func marker_title(area: String, role: String) -> String:
@@ -264,23 +399,26 @@ func marker_title(area: String, role: String) -> String:
 	return ROUTE_TITLES.get(role, "回市集")
 
 
-func add_marker(parent: Node2D, at: Vector2, title: String) -> Label:
+func add_marker(parent: Node2D, at: Vector2, title: String, is_prop := false) -> Label:
 	var tag := Label.new()
 	tag.text = title
-	tag.position = at - Vector2(62, 12)
-	tag.size.x = 124
 	tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	tag.add_theme_font_override("font", get_theme_default_font())
-	tag.add_theme_font_size_override("font_size", 18)
-	tag.add_theme_color_override("font_color", Color("#f8df9c"))
+	tag.add_theme_font_size_override("font_size", 15)
+	tag.add_theme_color_override("font_color", Color("#f8e5b2"))
 	var board := StyleBoxFlat.new()
-	board.bg_color = Color("#2c3027e8")
+	board.bg_color = Color("#2f2920e8") if not is_prop else Color("#28342de8")
 	board.set_border_width_all(1)
-	board.border_color = Color("#ae935e")
-	board.content_margin_top = 4
-	board.content_margin_bottom = 4
+	board.border_color = Color("#be9e5d") if not is_prop else Color("#7da88d")
+	board.set_corner_radius_all(5)
+	board.content_margin_left = 9
+	board.content_margin_right = 9
+	board.content_margin_top = 3
+	board.content_margin_bottom = 3
 	tag.add_theme_stylebox_override("normal", board)
 	parent.add_child(tag)
+	tag.reset_size()
+	tag.position = at - Vector2(tag.size.x * 0.5, 12)
 	return tag
 
 
@@ -330,10 +468,10 @@ func show_scene(destination: String) -> void:
 	set_actor_location(instructor, TEACHER, home)
 	set_actor_location(disciple, STUDENT, home)
 	set_actor_location(senior, SENIOR, home)
-	set_actor_location(visitor, Vector2(585, 386) if scene == "tomb_room" else Vector2(737, 392),
+	set_actor_location(visitor, Vector2(585, 386) if scene == "tomb_room" else MARKET_KEEPER,
 		scene in ["tomb_room", "market"])
 	visitor.role = "longnu" if scene == "tomb_room" else "visitor"
-	visitor.get_node("Title").text = "小龙女" if scene == "tomb_room" else "茶铺掌柜"
+	recenter_title(visitor, "小龙女" if scene == "tomb_room" else "茶铺掌柜")
 	huashan_demo = 0.0
 	var summit_encounter := 0
 	if scene == "huashan":
@@ -348,7 +486,7 @@ func show_scene(destination: String) -> void:
 				and not (npc == "hong" and summit_encounter == 2)
 		set_actor_location(journey_people[npc], person[2], visible_here)
 		journey_people[npc].action = "idle"
-	set_actor_location(wheel_master, WHEEL_ENTRY, scene == "market" and market_roll.randi_range(1, 12) == 1)
+	set_actor_location(wheel_master, WHEEL_ENTRY, scene == "market" and force_wheel_master)
 	wheel_warning = 0
 	for walker in street_walkers:
 		walker.visible = scene == "market"
@@ -360,7 +498,16 @@ func show_scene(destination: String) -> void:
 	player.velocity = Vector2.ZERO
 	player.reset_physics_interpolation()
 	update_nearby()
+	update_marker_beacon()
 	match_changed.emit()
+
+
+func sync_wheel_master(should_show: bool) -> void:
+	force_wheel_master = should_show
+	if scene == "market" and duel.state == "idle":
+		set_actor_location(wheel_master, WHEEL_ENTRY, should_show)
+		wheel_warning = 0
+		update_nearby()
 
 
 func spawn_at(origin: String) -> Vector2:
@@ -375,7 +522,7 @@ func spawn_at(origin: String) -> Vector2:
 		"market":
 			return Journeys.MARKET_ARRIVALS.get(origin, Vector2(209, 518))
 		_:
-			return Vector2(305, 528) if Journeys.PLACES.has(scene) else Vector2(446, 511)
+			return Vector2(285, 520) if Journeys.PLACES.has(scene) else Vector2(446, 511)
 
 
 func update_street(delta: float) -> void:
@@ -426,21 +573,20 @@ func show_huashan_demo() -> void:
 func _physics_process(delta: float) -> void:
 	if player == null:
 		return
+	update_marker_beacon()
+	wheel_escape_cooldown = maxf(0.0, wheel_escape_cooldown - delta)
 	if scene == "market":
 		update_street(delta)
-		if wheel_master.visible and duel.state == "idle":
+		if wheel_master.visible and duel.state == "idle" and wheel_escape_cooldown <= 0.0:
 			if player.position.distance_to(wheel_master.position) < 118:
 				if wheel_warning == 0:
 					wheel_warning = 1.25
 					cue.position = wheel_master.position + Vector2(-62, -91)
-					cue.text = "五轮相鸣 · 速避"
+					cue.text = "五轮相鸣 · 按 E 迎战"
 					cue.show()
 				wheel_warning -= delta
 				if wheel_warning <= 0:
-					cue.hide()
-					rival = wheel_master
-					duel.start(175.0, 32.0)
-					match_changed.emit()
+					start_wheel_duel()
 			else:
 				wheel_warning = 0
 				cue.hide()
@@ -468,6 +614,18 @@ func _physics_process(delta: float) -> void:
 	update_nearby()
 
 
+func start_wheel_duel() -> void:
+	if not wheel_master.visible or duel.state == "active":
+		return
+	cue.hide()
+	rival = wheel_master
+	event_text = ""
+	event_time = 0.0
+	action_pending = ""
+	duel.start(175.0, 32.0)
+	match_changed.emit()
+
+
 func move_actor(body: CharacterBody2D, speed: Vector2) -> void:
 	body.velocity = speed
 	body.move_and_slide()
@@ -484,6 +642,8 @@ func update_nearby() -> void:
 			spots.merge({"instructor": instructor.position, "disciple": disciple.position, "senior": senior.position})
 		elif visitor.visible:
 			spots["visitor"] = visitor.position
+		if scene == "market" and wheel_master.visible:
+			spots["wheel_master"] = wheel_master.position
 		for npc in journey_people:
 			if journey_people[npc].visible:
 				spots[npc] = journey_people[npc].position
@@ -497,6 +657,9 @@ func update_nearby() -> void:
 	disciple.highlighted = role == "disciple"
 	senior.highlighted = role == "senior"
 	visitor.highlighted = role == "visitor"
+	wheel_master.highlighted = role == "wheel_master"
+	for npc in journey_people:
+		journey_people[npc].highlighted = role == npc
 	if nearby != role:
 		nearby = role
 		nearby_changed.emit(role)
@@ -518,7 +681,9 @@ func leave_duel() -> void:
 	duel.leave()
 	discard_duel_visuals()
 	if rival == wheel_master:
-		set_actor_location(wheel_master, WHEEL_ENTRY, false)
+		set_actor_location(wheel_master, WHEEL_ENTRY, force_wheel_master)
+		if force_wheel_master:
+			wheel_escape_cooldown = 3.5
 		rival = disciple
 	else:
 		disciple.position = STUDENT

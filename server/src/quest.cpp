@@ -16,6 +16,7 @@
 #include <cerrno>
 #include <stdexcept>
 #include <system_error>
+#include <vector>
 
 namespace zhongnan {
 namespace {
@@ -171,25 +172,39 @@ struct Growth {
     bool sword_equipped = false;
     bool knows_jade = false;
     bool knows_huashan = false;
+    std::vector<std::string> events;
 
     Json snapshot(const Player&, bool meditating) const {
         const int inner = inner_milli / milli_per_point;
         return {{"inner", inner}, {"outer", outer}, {"power", inner + outer}, {"elixirs", elixirs},
                 {"meditating", meditating}, {"can_travel", true}, {"has_sword", has_sword}, {"sword_equipped", sword_equipped}, {"knows_jade", knows_jade},
-                {"knows_huashan", knows_huashan}, {"scene", scene},
+                {"knows_huashan", knows_huashan}, {"scene", scene}, {"events", events},
                 {"inner_required", inner_required}, {"outer_required", outer_required}};
     }
 };
 
+std::vector<std::string> load_events(sqlite3* database, std::int64_t id) {
+    Statement query(database, "SELECT event FROM quest_journey WHERE player = ? ORDER BY event");
+    query.bind(1, id);
+    std::vector<std::string> events;
+    while (query.row()) events.push_back(query.text(0));
+    return events;
+}
+
 Growth load_growth(sqlite3* database, std::int64_t id, const Player& player) {
+    auto events = load_events(database, id);
     Statement query(database,
         "SELECT inner_milli, outer_skill, elixirs, scene, has_sword, sword_equipped, knows_jade, "
         "EXISTS(SELECT 1 FROM quest_journey WHERE player = quest_growth.player AND event = 'show_form') "
         "FROM quest_growth WHERE player = ?");
     query.bind(1, id);
-    if (!query.row()) return {0, player.stage >= qualified ? 10 : 0, 1, "courtyard"};
+    if (!query.row()) {
+        Growth growth{0, player.stage >= qualified ? 10 : 0, 1, "courtyard", false, false, false, false, std::move(events)};
+        return growth;
+    }
     return {static_cast<int>(query.integer(0)), static_cast<int>(query.integer(1)),
-            static_cast<int>(query.integer(2)), query.text(3), query.integer(4) != 0, query.integer(5) != 0, query.integer(6) != 0, query.integer(7) != 0};
+            static_cast<int>(query.integer(2)), query.text(3), query.integer(4) != 0, query.integer(5) != 0, query.integer(6) != 0, query.integer(7) != 0,
+            std::move(events)};
 }
 
 void save_growth(sqlite3* database, std::int64_t id, const Growth& growth) {
@@ -463,9 +478,30 @@ bool record_journey_event(sqlite3* database, std::int64_t player, const std::str
     return sqlite3_changes(database) != 0;
 }
 
+Json record_milestone(sqlite3* database, std::int64_t player, Growth& growth,
+                       const std::string& event, int outer_bonus,
+                       const char* already_msg, const char* reward_msg) {
+    if (!record_journey_event(database, player, event))
+        return {{"ok", true}, {"event_reply", already_msg}};
+    growth.events.push_back(event);
+    growth.outer = std::min(outer_cap, growth.outer + outer_bonus);
+    return {{"ok", true}, {"event_reply", reward_msg}};
+}
+
 Json journey_action(sqlite3* database, std::int64_t player, Growth& growth, const std::string& event) {
+    if (growth.scene == "courtyard" && event == "courtyard_duel") {
+        return record_milestone(database, player, growth, event, 5,
+            "明远师兄的切磋之胜已记在手札上。",
+            "你与明远师兄切磋得胜，剑意更纯。外功 +5。");
+    }
+    if (growth.scene == "market" && event == "defeat_wheel_master") {
+        return record_milestone(database, player, growth, event, 10,
+            "金轮法王败走之事已载入手札。",
+            "你力克金轮法王，终南山下威名远扬！全篇主线已通，江湖任你逍遥。外功 +10。");
+    }
     if (growth.scene == "jueqing_valley" && event == "valley_gate") {
-        record_journey_event(database, player, event);
+        if (record_journey_event(database, player, event))
+            growth.events.push_back(event);
         const bool know_path = has_journey_event(database, player, "ask_herbs");
         return {{"ok", true}, {"follow_herb_path", know_path},
                 {"event_reply", know_path ? "循绿萼所指的药径绕过情花。" : "公孙止拦在门前：内院谢绝访客。"}};
@@ -484,6 +520,7 @@ Json journey_action(sqlite3* database, std::int64_t player, Growth& growth, cons
     }
     if (!record_journey_event(database, player, event))
         return {{"ok", true}, {"event_reply", "这件事已经记在手札上。"}};
+    growth.events.push_back(event);
     if (finishing) growth.outer = std::min(outer_cap, growth.outer + 5);
     if (event == "show_form") growth.knows_huashan = true;
     return {{"ok", true}, {"event_reply", finishing ? it->finished : (event == it->start ? it->started : it->checked)}};

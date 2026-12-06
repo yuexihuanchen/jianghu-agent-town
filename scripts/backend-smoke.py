@@ -239,13 +239,26 @@ def check_journey_events(port):
         unrelated = call(other, "green", "chat", npc="gongsun", message="你听说了吗？")
         assert "杨过救了他" in witness["reply"]
         assert "杨过救了他" not in stranger["reply"] and "杨过救了他" not in unrelated["reply"]
+        assert call(player, "duel-wrong-scene", "journey", ok=False, event="courtyard_duel")["error"] == "journey_unavailable"
         for req in ("reward", "reward", "second-reward"):
-            assert call(player, req, "journey", event="ask_herbs")["growth"]["outer"] == 5
+            herbs = call(player, req, "journey", event="ask_herbs")["growth"]
+            assert herbs["outer"] == 5 and "help_traveler" in herbs["events"] and "ask_herbs" in herbs["events"]
         assert call(player, "herb-path", "journey", event="valley_gate")["follow_herb_path"]
+        call(other, "other-back-market", "travel", destination="market")
+        wheel_first = call(other, "wheel-1", "journey", event="defeat_wheel_master")["growth"]
+        wheel_second = call(other, "wheel-2", "journey", event="defeat_wheel_master")["growth"]
+        assert wheel_first["outer"] == 15 and wheel_second["outer"] == 15
+        assert "defeat_wheel_master" in wheel_second["events"]
+        call(other, "other-back-trail", "travel", destination="trail")
+        call(other, "other-back-courtyard", "travel", destination="courtyard")
+        duel_first = call(other, "duel-1", "journey", event="courtyard_duel")["growth"]
+        duel_second = call(other, "duel-2", "journey", event="courtyard_duel")["growth"]
+        assert duel_first["outer"] == 20 and duel_second["outer"] == 20 and "courtyard_duel" in duel_second["events"]
     with connect(port) as resumed:
         authenticate(resumed, token)
         state = call(resumed, "resumed-journey", "growth")
         assert state["display_name"] == "同名" and state["growth"]["scene"] == "jueqing_valley"
+        assert "ask_herbs" in state["growth"]["events"] and "help_traveler" in state["growth"]["events"]
     return token
 
 
