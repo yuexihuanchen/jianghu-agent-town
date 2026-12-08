@@ -1,12 +1,16 @@
-# 终南山 · 全真学艺
+# 终南山 · 江湖轮回
 
-本地开发版新增双人像素玩法，可用 `python -m jianghu --two-lives` 开启同一世界的两个窗口。操作与独立档案说明见[终南山下的两世人生](docs/two-lives-play.md)。
+本分支提供双人像素玩法。准备下文列出的依赖后，从项目根目录运行 `python -m jianghu --two-lives`，会打开两个连接同一世界的窗口。也可以在可信局域网创建并加入世界。见[多人试玩与存档说明](docs/two-lives-play.md)。
+
+[江湖轮回多人玩法](#江湖轮回多人玩法) · [GitHub 默认分支](https://github.com/yuexihuanchen/jianghu-agent-town/tree/main) · [原版 Windows 试玩包](#windows-试玩包)
 
 从全真教内院起步的 2D 武侠原型。玩家穿越成断臂前的杨过，可以在行旅手札填写或修改江湖化名，可随师父和师兄学重阳剑法，也可直接走出山门，沿驿道前往活死人墓或山下市街，也可从市集探访华山、绝情谷、襄阳和桃花岛。Godot 负责行走与切磋，C++ 服务端维护成长、出山和档案，Python Agent 负责当地人物对话、个别见闻和工具调用提议。默认使用离线 Mock，下载源码后可以在本机试玩，无需模型密钥。
 
 [Windows 试玩包](#windows-试玩包) · [本地运行](#本地运行) · [使用自己的 AI 模型](#使用自己的-ai-模型) · [试玩流程](#试玩流程) · [服务端实现](#服务端实现) · [性能与模型评测](#性能与模型评测) · [存档与验收](#存档与验收)
 
 ## Windows 试玩包
+
+本节下载包对应《全真学艺》v0.2.3。江湖轮回多人版使用上面的源码启动命令。
 
 从 [GitHub Release v0.2.3](https://github.com/yuexihuanchen/jianghu-agent-town/releases/tag/v0.2.3) 下载 `Jianghu-Windows-x64-tls-fix.zip`，将整个 ZIP 解压到可写目录，双击 `Play.exe`。包内带有游戏客户端、C++ 服务、Python Agent 和中文字体。Release 中附有同名 SHA-256 校验文件。
 
@@ -16,7 +20,37 @@
 
 这是 Windows x64 预览包。本机隔离验收已通过，独立干净 Windows 机器验收仍待完成。[构建与验收说明](docs/windows-package.md)
 
+## 江湖轮回多人玩法
+
+在全真教从少年杨过起步，可以学剑、下山采药交易或出游。死亡后会在山下一户人家开启新一世，已经发生的共享事件和同伴进度会保留。左右方向键或 **A / D** 移动，**↑ / ↓** 切换当前可选动作，**E** 互动。交谈后按 **T** 输入，**Enter** 发送，**Esc** 收起输入或离开对话。
+
+![全真教的 NPC 对话与练剑提示](docs/gameplay/reincarnation/dialogue.png)
+
+### 断肠崖与绝情谷底
+
+从绝情谷东侧上断肠崖。到临崖标记处可跃入深潭，再经水洞到谷底石屋。小龙女会在古墓和谷底等地活动。研读《玉女心经》后，可在庭院切磋中使用古墓行步。
+
+| 断肠崖 | 深潭水洞 | 玉蜂谷底 |
+| --- | --- | --- |
+| ![断肠崖跳入深潭的入口](docs/gameplay/reincarnation/heartbreak-cliff.png) | ![深潭的水洞入口](docs/gameplay/reincarnation/cliff-pool.png) | ![绝情谷底的石屋与蜂巢](docs/gameplay/reincarnation/hidden-vale.png) |
+
+### 深林、神雕与剑冢
+
+从襄阳城外进深林，沿山道上绝壁石台。玄铁重剑在同一世界只有一把，可以拾取、装备和放下，同伴能看到你手中的兵器。携剑到溪谷练习可学到收势。
+
+| 深林神雕 | 绝壁剑冢 |
+| --- | --- |
+| ![襄阳城外深林中的神雕](docs/gameplay/reincarnation/divine-condor.png) | ![绝壁石台的剑冢与拾取位置](docs/gameplay/reincarnation/sword-tomb.png) |
+
+### 襄阳守城
+
+首次登城墙会触发共享守城事件。玩家可协守城段、接应守军或交付物资。战事结果会保留在当前世界。
+
+![襄阳城墙的守城支援和共享战况](docs/gameplay/reincarnation/xiangyang-siege.png)
+
 ## 试玩流程
+
+以下为默认启动入口 `python -m jianghu` 对应的《全真学艺》玩法与截图。
 
 **WASD / 方向键**移动，**E** 与附近的人物、物件或路标交互。行旅手札会显示当前可参与的行动，也可以在这里填写江湖化名。
 
