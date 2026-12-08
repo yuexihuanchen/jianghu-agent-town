@@ -45,7 +45,11 @@ def case(binary, players, slow, seconds, mixed=False):
     with ExitStack() as stack:
         tmp = stack.enter_context(tempfile.TemporaryDirectory(dir=ROOT / "build"))
         db = Path(tmp)/"world.sqlite3"
-        env = os.environ | {"PYTHONPATH":str(binary.parent/"rpc-python"),"PYTHONDONTWRITEBYTECODE":"1"}
+        existing_py = os.environ.get("PYTHONPATH", "")
+        py_paths = [str(binary.parent/"rpc-python"), str(ROOT/"build/rpc-python")]
+        if existing_py:
+            py_paths.append(existing_py)
+        env = os.environ | {"PYTHONPATH": os.pathsep.join(py_paths), "PYTHONDONTWRITEBYTECODE":"1"}
         agent = stack.enter_context(running([sys.executable,"-B",ROOT/"agent/rpc_server.py","--port","0","--delay-ms","350"],env=env))
         port = choose_port()
         server = stack.enter_context(running([binary,str(port),str(read_agent_port(agent)),db,"42"]))
