@@ -41,6 +41,7 @@ public:
     Reactor& operator=(const Reactor&) = delete;
 
     void run();
+    void stop();
     // Job counts are reactor-owned. Workers return completions through post().
     bool reserve_job();
     void release_job();

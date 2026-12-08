@@ -17,7 +17,8 @@ struct ReadyEvent {
     std::uint64_t key;
     bool readable;
     bool writable;
-    bool disconnected;
+    bool peer_closed;
+    bool error;
 };
 
 // Owns descriptors and maps platform readiness to the shared reactor.
@@ -29,8 +30,10 @@ public:
     virtual void close(std::uint64_t key) = 0;
     virtual void stop_listening() = 0;
     virtual void want_write(std::uint64_t key, bool enabled) = 0;
-    // Positive: transferred bytes. Zero: retry on readiness. -1: disconnected.
+    virtual void stop_reading(std::uint64_t key) = 0;
+    // Positive: transferred bytes. Zero: retry on readiness. -1: peer EOF. -2: socket error.
     virtual std::ptrdiff_t receive(std::uint64_t key, char* buffer, std::size_t size) = 0;
+    // Positive: transferred bytes. Zero: retry on readiness. Negative: socket error.
     virtual std::ptrdiff_t send(std::uint64_t key, const char* buffer, std::size_t size) = 0;
     // May be called by worker threads.
     virtual void wake() = 0;

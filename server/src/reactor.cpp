@@ -2,6 +2,7 @@
 #include "reactor_platform.hpp"
 
 #include <arpa/inet.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <signal.h>
 #include <sys/epoll.h>
@@ -63,7 +64,9 @@ Fd make_listener(std::uint16_t port, const std::string& host) {
     }
     sockaddr_in address{};
     address.sin_family = AF_INET;
-    if (inet_pton(AF_INET,host.c_str(),&address.sin_addr)!=1) throw std::invalid_argument("invalid listen IPv4 address");
+    if (inet_pton(AF_INET, host.c_str(), &address.sin_addr) != 1) {
+        throw std::invalid_argument("invalid listen IPv4 address");
+    }
     address.sin_port = htons(port);
     if (bind(listener.get(), reinterpret_cast<const sockaddr*>(&address), sizeof(address)) < 0 ||
         listen(listener.get(), 128) < 0) {
@@ -74,10 +77,18 @@ Fd make_listener(std::uint16_t port, const std::string& host) {
 
 class EpollPlatform final : public ReactorPlatform {
 public:
-    EpollPlatform(std::uint16_t port, const std::string& host) : listener_(make_listener(port,host)) {
+    EpollPlatform(std::uint16_t port, const std::string& host) : listener_(make_listener(port, host)) {
         watch(listener_->get(), listener_key, EPOLLIN, EPOLL_CTL_ADD);
         watch(wakeup_.get(), wakeup_key, EPOLLIN, EPOLL_CTL_ADD);
         watch(signals_.get(), shutdown_key, EPOLLIN, EPOLL_CTL_ADD);
+        idle_fd_ = ::open("/dev/null", O_RDONLY | O_CLOEXEC);
+    }
+
+    ~EpollPlatform() override {
+        if (idle_fd_ >= 0) {
+            ::close(idle_fd_);
+            idle_fd_ = -1;
+        }
     }
 
     int wait(ReadyEvent* ready, std::chrono::milliseconds timeout) override {
@@ -97,16 +108,32 @@ public:
                 signalfd_siginfo info{};
                 while (read(signals_.get(), &info, sizeof(info)) < 0 && errno == EINTR) {}
             }
-            ready[i] = {key, (event.events & EPOLLIN) != 0, (event.events & EPOLLOUT) != 0,
-                        (event.events & (EPOLLERR | EPOLLHUP | EPOLLRDHUP)) != 0};
+            ready[i] = {
+                key,
+                (event.events & EPOLLIN) != 0,
+                (event.events & EPOLLOUT) != 0,
+                (event.events & (EPOLLHUP | EPOLLRDHUP)) != 0,
+                (event.events & EPOLLERR) != 0,
+            };
         }
         return size;
     }
 
     bool accept(std::uint64_t key, bool keep) override {
+        if (!listener_) return false;
         const int fd = accept4(listener_->get(), nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC);
         if (fd < 0) {
             if (transient() || errno == ECONNABORTED) return false;
+            if (errno == EMFILE || errno == ENFILE) {
+                if (idle_fd_ >= 0) {
+                    ::close(idle_fd_);
+                    idle_fd_ = -1;
+                    const int dropped = accept4(listener_->get(), nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC);
+                    if (dropped >= 0) ::close(dropped);
+                    idle_fd_ = ::open("/dev/null", O_RDONLY | O_CLOEXEC);
+                }
+                return false;
+            }
             system_failure("accept");
         }
         Fd client(fd);
@@ -117,22 +144,43 @@ public:
         return true;
     }
 
-    void close(std::uint64_t key) override { clients_.erase(key); }
+    void close(std::uint64_t key) override {
+        clients_.erase(key);
+        if (idle_fd_ < 0) {
+            idle_fd_ = ::open("/dev/null", O_RDONLY | O_CLOEXEC);
+        }
+    }
+
     void stop_listening() override { listener_.reset(); }
 
     void want_write(std::uint64_t key, bool enabled) override {
-        const std::uint32_t flags = EPOLLIN | EPOLLRDHUP | (enabled ? std::uint32_t{EPOLLOUT} : 0u);
-        watch(clients_.at(key).get(), key, flags, EPOLL_CTL_MOD);
+        auto found = clients_.find(key);
+        if (found == clients_.end()) return;
+        found->second.write_enabled = enabled;
+        update_watch(key, found->second);
+    }
+
+    void stop_reading(std::uint64_t key) override {
+        auto found = clients_.find(key);
+        if (found == clients_.end()) return;
+        if (!found->second.read_enabled) return;
+        found->second.read_enabled = false;
+        update_watch(key, found->second);
     }
 
     std::ptrdiff_t receive(std::uint64_t key, char* data, std::size_t size) override {
-        const auto n = recv(clients_.at(key).get(), data, size, 0);
+        auto found = clients_.find(key);
+        if (found == clients_.end()) return -2;
+        const auto n = recv(found->second.fd.get(), data, size, 0);
+        if (n > 0) return n;
         if (n == 0) return -1;
-        return n < 0 && transient() ? 0 : n;
+        return transient() ? 0 : -2;
     }
 
     std::ptrdiff_t send(std::uint64_t key, const char* data, std::size_t size) override {
-        const auto n = ::send(clients_.at(key).get(), data, size, MSG_NOSIGNAL);
+        auto found = clients_.find(key);
+        if (found == clients_.end()) return -1;
+        const auto n = ::send(found->second.fd.get(), data, size, MSG_NOSIGNAL);
         return n < 0 && transient() ? 0 : n;
     }
 
@@ -142,6 +190,20 @@ public:
     }
 
 private:
+    struct Client {
+        explicit Client(Fd fd) : fd(std::move(fd)) {}
+        Fd fd;
+        bool read_enabled = true;
+        bool write_enabled = false;
+    };
+
+    void update_watch(std::uint64_t key, const Client& client) {
+        std::uint32_t flags = 0;
+        if (client.read_enabled) flags |= EPOLLIN | EPOLLRDHUP;
+        if (client.write_enabled) flags |= EPOLLOUT;
+        watch(client.fd.get(), key, flags, EPOLL_CTL_MOD);
+    }
+
     void watch(int fd, std::uint64_t key, std::uint32_t events, int operation) {
         epoll_event event{};
         event.events = events;
@@ -153,7 +215,8 @@ private:
     Fd wakeup_{eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC)};
     Fd signals_{make_signal_fd()};
     std::optional<Fd> listener_;
-    std::unordered_map<std::uint64_t, Fd> clients_;
+    std::unordered_map<std::uint64_t, Client> clients_;
+    int idle_fd_{-1};
 };
 
 }  // namespace
@@ -165,7 +228,7 @@ void block_shutdown_signals() {
 }
 
 std::unique_ptr<ReactorPlatform> make_reactor_platform(std::uint16_t port, const std::string& address) {
-    return std::make_unique<EpollPlatform>(port,address);
+    return std::make_unique<EpollPlatform>(port, address);
 }
 
 }  // namespace zhongnan

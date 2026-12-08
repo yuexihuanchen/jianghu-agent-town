@@ -1,5 +1,6 @@
 #include "reactor.hpp"
 
+#include "byte_buffer.hpp"
 #include "reactor_platform.hpp"
 
 #include <algorithm>
@@ -49,18 +50,18 @@ Json success() { return {{"ok", true}}; }
 struct Reactor::Impl {
     struct Connection {
         std::shared_ptr<std::atomic<std::int64_t>> closed_ms = std::make_shared<std::atomic<std::int64_t>>(0);
-        std::string input;
-        std::string output;
-        std::size_t sent = 0;
+        ByteBuffer input;
+        ByteBuffer output;
         std::optional<std::int64_t> player;
         bool opening_session = false;
+        bool peer_eof = false;
         std::unordered_map<std::string, std::shared_ptr<const Request>> pending;
         Clock::time_point idle = Clock::now() + idle_timeout;
         Clock::time_point alarm{};
     };
 
     Impl(std::uint16_t port, std::chrono::milliseconds chat_timeout, RequestHandler handler, const std::string& address)
-        : io(make_reactor_platform(port,address)), handler(std::move(handler)), chat_timeout(chat_timeout) {}
+        : io(make_reactor_platform(port, address)), handler(std::move(handler)), chat_timeout(chat_timeout) {}
 
     void arm(std::uint64_t key, Connection& connection) {
         timers.erase({connection.alarm, key});
@@ -87,13 +88,9 @@ struct Reactor::Impl {
         if (found == connections.end()) return;
         auto& connection = found->second;
         auto frame = encode_frame(reply);
-        if (frame.size() > max_frame + 4 || frame.size() + connection.output.size() - connection.sent > max_output) {
+        if (frame.size() > max_frame + 4 || frame.size() + connection.output.readable_bytes() > max_output) {
             disconnect(key);
             return;
-        }
-        if (connection.sent != 0) {
-            connection.output.erase(0, connection.sent);
-            connection.sent = 0;
         }
         const bool was_empty = connection.output.empty();
         connection.output.append(frame);
@@ -151,43 +148,55 @@ struct Reactor::Impl {
 
     void read_ready(std::uint64_t key) {
         std::array<char, 8192> buffer{};
-        auto& connection = connections.at(key);
-        const auto count = io->receive(key, buffer.data(), buffer.size());
-        if (count < 0) disconnect(key);
-        if (count <= 0) return;
-        connection.idle = Clock::now() + idle_timeout;
-        connection.input.append(buffer.data(), static_cast<std::size_t>(count));
-        std::size_t consumed = 0;
-        while (connection.input.size() - consumed >= 4) {
-            std::uint32_t size = 0;
-            for (std::size_t i = 0; i < 4; ++i) {
-                size = (size << 8) | static_cast<unsigned char>(connection.input[consumed + i]);
-            }
-            if (size == 0 || size > max_frame) {
+        for (int iter = 0; iter < 16; ++iter) {
+            auto found = connections.find(key);
+            if (found == connections.end()) return;
+            auto& connection = found->second;
+            const auto count = io->receive(key, buffer.data(), buffer.size());
+            if (count == -2) {
                 disconnect(key);
                 return;
             }
-            if (connection.input.size() - consumed < 4 + size) break;
-            auto message = decode_frame(connection.input.data() + consumed + 4, size);
-            consumed += 4 + size;
-            dispatch(key, std::move(message));
-            if (!connections.count(key)) return;
+            if (count == -1) {
+                connection.peer_eof = true;
+                io->stop_reading(key);
+                return;
+            }
+            if (count == 0) return;
+            connection.idle = Clock::now() + idle_timeout;
+            connection.input.append(buffer.data(), static_cast<std::size_t>(count));
+            while (connection.input.readable_bytes() >= 4) {
+                const auto view = connection.input.readable();
+                std::uint32_t size = 0;
+                for (std::size_t i = 0; i < 4; ++i) {
+                    size = (size << 8) | static_cast<unsigned char>(view[i]);
+                }
+                if (size == 0 || size > max_frame) {
+                    disconnect(key);
+                    return;
+                }
+                if (view.size() < 4 + size) break;
+                auto message = decode_frame(view.data() + 4, size);
+                connection.input.consume(4 + size);
+                dispatch(key, std::move(message));
+                if (!connections.count(key)) return;
+            }
+            arm(key, connection);
         }
-        connection.input.erase(0, consumed);
-        arm(key, connection);
     }
 
     void write_ready(std::uint64_t key) {
         auto& connection = connections.at(key);
-        const auto size = connection.output.size() - connection.sent;
-        if (size == 0) return;
-        const auto count = io->send(key, connection.output.data() + connection.sent, size);
+        const auto data = connection.output.readable();
+        if (data.empty()) return;
+        const auto count = io->send(key, data.data(), data.size());
         if (count > 0) {
-            connection.sent += static_cast<std::size_t>(count);
-            if (connection.sent == connection.output.size()) {
-                connection.output.clear();
-                connection.sent = 0;
+            connection.output.consume(static_cast<std::size_t>(count));
+            if (connection.output.empty()) {
                 io->want_write(key, false);
+                if (connection.peer_eof) {
+                    disconnect(key);
+                }
             }
         } else if (count < 0) {
             disconnect(key);
@@ -278,12 +287,22 @@ struct Reactor::Impl {
                         shutdown_deadline = Clock::now() + std::max(chat_timeout, 3000ms) + 1s;
                     }
                 } else if (connections.count(event.key)) {
-                    if (event.disconnected) {
+                    if (event.error) {
                         disconnect(event.key);
                         continue;
                     }
                     if (event.readable) read_ready(event.key);
                     if (event.writable && connections.count(event.key)) write_ready(event.key);
+                    if (connections.count(event.key)) {
+                        auto& connection = connections.at(event.key);
+                        if (event.peer_closed && !connection.peer_eof) {
+                            connection.peer_eof = true;
+                            io->stop_reading(event.key);
+                        }
+                        if (connection.peer_eof && connection.output.empty()) {
+                            disconnect(event.key);
+                        }
+                    }
                 }
             }
         }
@@ -303,7 +322,7 @@ struct Reactor::Impl {
 };
 
 Reactor::Reactor(std::uint16_t port, std::chrono::milliseconds chat_timeout, RequestHandler handler, const std::string& address)
-    : impl_(std::make_unique<Impl>(port, chat_timeout, std::move(handler),address)) {}
+    : impl_(std::make_unique<Impl>(port, chat_timeout, std::move(handler), address)) {}
 Reactor::~Reactor() {
     while (!impl_->connections.empty()) impl_->disconnect(impl_->connections.begin()->first);
 }
@@ -319,6 +338,16 @@ void Reactor::run() {
         throw;
     }
     close_all();
+}
+
+void Reactor::stop() {
+    impl_->post([impl = impl_.get()] {
+        if (!impl->stopping) {
+            impl->stopping = true;
+            impl->io->stop_listening();
+            impl->shutdown_deadline = Clock::now() + std::max(impl->chat_timeout, 3000ms) + 1s;
+        }
+    });
 }
 
 bool Reactor::reserve_job() {

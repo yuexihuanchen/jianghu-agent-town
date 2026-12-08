@@ -35,7 +35,7 @@ public:
         listener_.listen(128);
         arm_listener();
         signals_.async_wait([this](const ErrorCode& error, int) {
-            if (!error) ready_.push_back({shutdown_key, false, false, false});
+            if (!error) ready_.push_back({shutdown_key, false, false, false, false});
         });
     }
 
@@ -60,8 +60,8 @@ public:
         if (!accepted_) return false;
         if (keep) {
             accepted_->non_blocking(true);
-            clients_.try_emplace(key, std::move(*accepted_));
-            arm_read(key);
+            auto [it, inserted] = clients_.try_emplace(key, std::move(*accepted_));
+            if (inserted) arm_read(key, it->second);
         }
         accepted_.reset();
         arm_listener();
@@ -70,36 +70,58 @@ public:
 
     void close(std::uint64_t key) override {
         auto client = clients_.find(key);
+        if (client == clients_.end()) return;
         ErrorCode ignored;
         // Finish the send half before releasing a socket with an outstanding read wait.
         client->second.socket.shutdown(Tcp::socket::shutdown_send, ignored);
         clients_.erase(client);
     }
+
     void stop_listening() override {
         listener_.close();
         accepted_.reset();
     }
 
     void want_write(std::uint64_t key, bool enabled) override {
-        auto& client = clients_.at(key);
-        client.write_enabled = enabled;
-        arm_write(key, client);
+        auto found = clients_.find(key);
+        if (found == clients_.end()) return;
+        found->second.write_enabled = enabled;
+        arm_write(key, found->second);
+    }
+
+    void stop_reading(std::uint64_t key) override {
+        auto found = clients_.find(key);
+        if (found == clients_.end()) return;
+        found->second.read_enabled = false;
     }
 
     std::ptrdiff_t receive(std::uint64_t key, char* data, std::size_t size) override {
+        auto found = clients_.find(key);
+        if (found == clients_.end()) return -2;
         ErrorCode error;
-        const auto n = clients_.at(key).socket.read_some(asio::buffer(data, size), error);
-        if (error && !retryable(error)) return -1;
-        arm_read(key);
-        return static_cast<std::ptrdiff_t>(n);
+        const auto n = found->second.socket.read_some(asio::buffer(data, size), error);
+        if (n > 0) {
+            arm_read(key, found->second);
+            return static_cast<std::ptrdiff_t>(n);
+        }
+        if (error == asio::error::eof) {
+            found->second.read_enabled = false;
+            return -1;
+        }
+        if (!error || retryable(error)) {
+            arm_read(key, found->second);
+            return 0;
+        }
+        return -2;
     }
 
     std::ptrdiff_t send(std::uint64_t key, const char* data, std::size_t size) override {
+        auto found = clients_.find(key);
+        if (found == clients_.end()) return -1;
         ErrorCode error;
-        auto& client = clients_.at(key);
-        const auto n = client.socket.write_some(asio::buffer(data, size), error);
+        const auto n = found->second.socket.write_some(asio::buffer(data, size), error);
         if (error && !retryable(error)) return -1;
-        arm_write(key, client);
+        arm_write(key, found->second);
         return static_cast<std::ptrdiff_t>(n);
     }
 
@@ -107,7 +129,7 @@ public:
         if (wake_posted_.exchange(true)) return;
         asio::post(context_, [this] {
             wake_posted_.store(false);
-            ready_.push_back({wakeup_key, false, false, false});
+            ready_.push_back({wakeup_key, false, false, false, false});
         });
     }
 
@@ -115,6 +137,8 @@ private:
     struct Client {
         explicit Client(Tcp::socket socket) : socket(std::move(socket)) {}
         Tcp::socket socket;
+        bool read_enabled = true;
+        bool read_pending = false;
         bool write_enabled = false;
         bool write_pending = false;
     };
@@ -128,13 +152,25 @@ private:
             }
             accept_error_ = error;
             if (!error) accepted_.emplace(std::move(socket));
-            ready_.push_back({listener_key, true, false, false});
+            ready_.push_back({listener_key, true, false, false, false});
         });
     }
 
-    void arm_read(std::uint64_t key) {
-        clients_.at(key).socket.async_wait(Tcp::socket::wait_read, [this, key](const ErrorCode& error) {
-            if (clients_.count(key)) ready_.push_back({key, !error, false, bool(error)});
+    void arm_read(std::uint64_t key, Client& client) {
+        if (!client.read_enabled || client.read_pending) return;
+        client.read_pending = true;
+        client.socket.async_wait(Tcp::socket::wait_read, [this, key](const ErrorCode& error) {
+            auto found = clients_.find(key);
+            if (found == clients_.end()) return;
+            found->second.read_pending = false;
+            if (!found->second.read_enabled) return;
+            if (error == asio::error::eof) {
+                ready_.push_back({key, false, false, true, false});
+            } else if (error) {
+                ready_.push_back({key, false, false, false, true});
+            } else {
+                ready_.push_back({key, true, false, false, false});
+            }
         });
     }
 
@@ -145,7 +181,9 @@ private:
             auto found = clients_.find(key);
             if (found == clients_.end()) return;
             found->second.write_pending = false;
-            if (found->second.write_enabled) ready_.push_back({key, false, !error, bool(error)});
+            if (found->second.write_enabled) {
+                ready_.push_back({key, false, !error, false, bool(error)});
+            }
         });
     }
 
@@ -166,7 +204,7 @@ void block_shutdown_signals() {
 }
 
 std::unique_ptr<ReactorPlatform> make_reactor_platform(std::uint16_t port, const std::string& address) {
-    return std::make_unique<PortablePlatform>(port,address);
+    return std::make_unique<PortablePlatform>(port, address);
 }
 
 }  // namespace zhongnan
