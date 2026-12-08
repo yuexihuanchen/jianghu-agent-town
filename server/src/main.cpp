@@ -18,6 +18,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -118,9 +119,10 @@ private:
 class Backend {
 public:
     Backend(std::uint16_t game_port, std::uint16_t agent_port, const char* database, std::optional<std::uint32_t> seed, const std::string& address)
-        : quest_(database, seed), read_pool_(quest_.path(), 2), agent_(agent_port), rpc_budget_(agent_budget()),
+        : quest_(database, seed), read_pool_(quest_.path(), 2), rpc_budget_(agent_budget()),
           reactor_(game_port, std::max(3000ms, 2 * rpc_budget_ + 1000ms),
-                   [this](RequestPtr request) { handle(request); }, address) {}
+                   [this](RequestPtr request) { handle(request); }, address),
+          agent_(agent_port) {}
 
     void run() { reactor_.run(); }
 
@@ -189,9 +191,35 @@ private:
         });
     }
 
-    AgentDecision decide(const Request& request, const AgentTurn& turn) {
-        const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(request.control->deadline() - Clock::now());
-        return agent_.decide(turn, std::min(remaining, request.op == "ping" ? 500ms : rpc_budget_));
+    std::chrono::milliseconds rpc_timeout(const Request& request) const {
+        const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(
+            request.control->deadline() - Clock::now());
+        return std::min(remaining, request.op == "ping" ? 500ms : rpc_budget_);
+    }
+
+    void enqueue_rpc(const RequestPtr& request, const AgentTurn& turn,
+                     std::function<void(std::optional<AgentDecision>, const char*)> complete) {
+        if (!reactor_.is_pending(*request)) {
+            complete(std::nullopt, "request_timeout");
+            return;
+        }
+        if (inflight_rpcs_ >= max_inflight_rpcs || !reactor_.reserve_job()) {
+            complete(std::nullopt, "busy");
+            return;
+        }
+        ++inflight_rpcs_;
+        auto handle = agent_.decide_async(
+            turn, rpc_timeout(*request),
+            [this, complete = std::move(complete)](AgentDecision decision) mutable {
+                reactor_.post([this, decision = std::move(decision), complete = std::move(complete)]() mutable {
+                    --inflight_rpcs_;
+                    reactor_.release_job();
+                    complete(std::move(decision), nullptr);
+                });
+            });
+        request->control->on_cancel([handle = std::move(handle)] {
+            if (handle) handle->cancel();
+        });
     }
 
     void probe(const RequestPtr& request) {
@@ -199,12 +227,10 @@ private:
             reactor_.finish(*request, error("invalid_request"));
             return;
         }
-        enqueue(rpc_, request, [this, request] {
-            AgentTurn turn;
-            turn.request_id = request->id;
-            turn.npc = "probe";
-            return decide(*request, turn);
-        }, [this, request](std::optional<AgentDecision> result, const char* failure) {
+        AgentTurn turn;
+        turn.request_id = request->id;
+        turn.npc = "probe";
+        enqueue_rpc(request, turn, [this, request](std::optional<AgentDecision> result, const char* failure) {
             if (!result || result->kind != AgentDecision::Kind::reply) {
                 reactor_.finish(*request, error(result ? "agent_unavailable" : failure));
                 return;
@@ -258,10 +284,14 @@ private:
     }
 
     void agent_turn(const RequestPtr& request, const std::shared_ptr<Chat>& chat) {
-        enqueue(rpc_, request, [this, request, turn = chat->turn] { return decide(*request, turn); },
-                [this, request, chat](std::optional<AgentDecision> decision, const char* failure) {
-            if (!decision && std::string_view(failure) == "busy") {
+        enqueue_rpc(request, chat->turn,
+                    [this, request, chat](std::optional<AgentDecision> decision, const char* failure) {
+            if (!decision && failure && std::string_view(failure) == "busy") {
                 complete_chat(request, chat, error(failure));
+                return;
+            }
+            if (decision && decision->kind == AgentDecision::Kind::cancelled) {
+                complete_chat(request, chat, error("request_timeout"));
                 return;
             }
             if (decision && decision->kind == AgentDecision::Kind::reply) {
@@ -453,7 +483,7 @@ private:
                 turn.history.push_back("NPC："+history[i].value("assistant",""));
             }
             const auto fallback = fact.empty() ? residents.at(turn.npc).greeting : fact;
-            enqueue(rpc_,request,[this,request,turn]{return decide(*request,turn);},
+            enqueue_rpc(request, turn,
                 [this,request,snapshot,scene,fallback,npc=turn.npc,revision=context->at("revision"),movable,find_resident](std::optional<AgentDecision> decision,const char*) {
                     const bool used=decision && decision->kind==AgentDecision::Kind::reply;
                     const auto text=used ? decision->reply : fallback;
@@ -534,16 +564,18 @@ private:
         }
     }
 
+    static constexpr std::size_t max_inflight_rpcs = 64;
+
     Quest quest_;
     ReadPool read_pool_;
-    AgentClient agent_;
     const std::chrono::milliseconds rpc_budget_;
     const bool trace_status_ = std::getenv("ZHONGNAN_TRACE_STATUS") != nullptr;
     std::set<ChatKey> active_chats_;
+    std::size_t inflight_rpcs_ = 0;
     Reactor reactor_;
     WorkQueue db_{128, 1};
     WorkQueue db_read_{128, 2};
-    WorkQueue rpc_{64, 2};
+    AgentClient agent_;
 };
 }  // namespace
 }  // namespace zhongnan

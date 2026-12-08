@@ -184,6 +184,7 @@ if(BUILD_TESTING)
     zhongnan_add_unit_test(byte_buffer_test tests/byte_buffer_test.cpp)
     zhongnan_add_unit_test(reactor_edge_test tests/reactor_edge_test.cpp)
     zhongnan_add_unit_test(sqlite_wal_test tests/sqlite_wal_test.cpp)
+    zhongnan_add_unit_test(async_agent_test tests/async_agent_test.cpp)
 
     add_test(NAME backend_smoke COMMAND "${Python3_EXECUTABLE}" -B
         "${ROOT}/scripts/backend-smoke.py" "$<TARGET_FILE:zhongnan_server>")

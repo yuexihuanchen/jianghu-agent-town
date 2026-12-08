@@ -296,8 +296,8 @@ def main():
     except ValueError:
         parser.error("Set ZHONGNAN_MODEL_BASE_URL, ZHONGNAN_MODEL_NAME and ZHONGNAN_MODEL_API_KEY")
 
-    with futures.ThreadPoolExecutor(max_workers=4) as workers:
-        server = grpc.server(workers, maximum_concurrent_rpcs=8, options=(
+    with futures.ThreadPoolExecutor(max_workers=32) as workers:
+        server = grpc.server(workers, maximum_concurrent_rpcs=64, options=(
             ("grpc.so_reuseport", 0),
             ("grpc.max_receive_message_length", 10 * 1024),
             ("grpc.max_send_message_length", 4096),
