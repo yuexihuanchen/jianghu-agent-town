@@ -1,0 +1,128 @@
+{
+  "commit": "48f79ded9fa5b632e52723277725342ae9cb62d6",
+  "platform": "Windows-11-10.0.26300-SP0",
+  "cpu": "AMD64 Family 25 Model 117 Stepping 2, AuthenticAMD",
+  "world_seed": 42,
+  "cases": [
+    {
+      "players": 16,
+      "seconds": 8.0,
+      "qps": 57.0,
+      "operations": {
+        "dialogue": {
+          "attempts": 8,
+          "successes": 8,
+          "p95_ms": 422.0,
+          "p99_ms": 422.0,
+          "failures": {}
+        },
+        "movement": {
+          "attempts": 240,
+          "successes": 240,
+          "p95_ms": 16.5,
+          "p99_ms": 16.5,
+          "failures": {}
+        },
+        "snapshot": {
+          "attempts": 112,
+          "successes": 112,
+          "p95_ms": 16.375,
+          "p99_ms": 16.5,
+          "failures": {}
+        },
+        "sparring": {
+          "attempts": 96,
+          "successes": 96,
+          "p95_ms": 16.375,
+          "p99_ms": 16.375,
+          "failures": {}
+        }
+      },
+      "largest_peer_snapshot": 12,
+      "world_command_p99_us": 6431,
+      "cpu_one_core_pct": 25.6,
+      "rss_end_mib": 23.0
+    },
+    {
+      "players": 64,
+      "seconds": 8.66,
+      "qps": 210.7,
+      "operations": {
+        "dialogue": {
+          "attempts": 32,
+          "successes": 32,
+          "p95_ms": 953.0,
+          "p99_ms": 953.0,
+          "failures": {}
+        },
+        "movement": {
+          "attempts": 960,
+          "successes": 960,
+          "p95_ms": 573.969,
+          "p99_ms": 643.781,
+          "failures": {}
+        },
+        "snapshot": {
+          "attempts": 448,
+          "successes": 448,
+          "p95_ms": 648.187,
+          "p99_ms": 659.906,
+          "failures": {}
+        },
+        "sparring": {
+          "attempts": 384,
+          "successes": 384,
+          "p95_ms": 573.344,
+          "p99_ms": 647.687,
+          "failures": {}
+        }
+      },
+      "largest_peer_snapshot": 12,
+      "world_command_p99_us": 7298,
+      "cpu_one_core_pct": 78.9,
+      "rss_end_mib": 24.7
+    }
+  ],
+  "workload": "paced mixed operations; one in eight players requests 350 ms Mock dialogue",
+  "repeat_cases": [
+    {
+      "players": 64,
+      "seconds": 8.76,
+      "qps": 208.1,
+      "operations": {
+        "dialogue": {
+          "attempts": 32,
+          "successes": 32,
+          "p95_ms": 984.0,
+          "p99_ms": 1015.0,
+          "failures": {}
+        },
+        "movement": {
+          "attempts": 960,
+          "successes": 960,
+          "p95_ms": 957.156,
+          "p99_ms": 972.531,
+          "failures": {}
+        },
+        "snapshot": {
+          "attempts": 448,
+          "successes": 448,
+          "p95_ms": 945.187,
+          "p99_ms": 964.469,
+          "failures": {}
+        },
+        "sparring": {
+          "attempts": 384,
+          "successes": 384,
+          "p95_ms": 960.687,
+          "p99_ms": 965.094,
+          "failures": {}
+        }
+      },
+      "largest_peer_snapshot": 12,
+      "world_command_p99_us": 6980,
+      "cpu_one_core_pct": 84.1,
+      "rss_end_mib": 24.7
+    }
+  ]
+}

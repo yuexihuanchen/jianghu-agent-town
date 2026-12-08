@@ -18,15 +18,18 @@ TOOL_NUMBERS = {
 JOURNEY_NPCS = {
     "hong": ("北丐洪七公，直率，爱美食，重悟性", "杨过，且看老叫花子再使一遍！凝神看准来去招势。"),
     "ouyang": ("西毒欧阳锋，视杨过为义子，执着武学", "孩儿，刚才那招，你能复演几分？"),
-    "valley_guest": ("绝情谷情花径旁的伤者", "脚下小心，那些猩红花朵上有毒刺！"),
-    "gongsun": ("公孙绿萼，怜悯伤者，知道谷中药径", "公子莫急，先照看情花径旁的伤者，我再告知避花药径。"),
-    "guzhu": ("公孙止，待客讲礼，戒备陌生人", "庄中深处乃私宅重地，请留步。"),
-    "guo": ("郭靖，认得杨过，一心护城", "过儿，你来得正好！城防医棚急缺伤药，可愿替郭伯伯走一趟？"),
-    "huang": ("黄蓉，认得杨过，负责药棚交接", "过儿，若带了药箱且在医棚点验清楚，就交到我手里吧。"),
-    "boatman": ("桃花岛渡口艄公，只熟悉沿岸路标", "听潮辨岸，记好水势，再到林口细看那方刻石。"),
-    "yaoshi": ("黄药师，重见识，讨厌照本宣科", "你既上岛来，便说说你是怎么循着刻石穿出桃林的？"),
-    "porter": ("山下市集脚夫，惦记遗失的货单", "少侠行行好！我把货单落在东边货架旁了，前面行商正急着对账。"),
-    "merchant": ("山下市集行商，需要找回货单", "货对不上账，我还听说金轮法王最近在终南山下一带走动……"),
+    "valley_guest": ("绝情谷情花径旁的伤者", "脚下小心，那些花上有刺。"),
+    "gongsun": ("公孙绿萼，怜悯伤者，知道谷中药径", "陌生人要进谷，先从庄门问路。"),
+    "guzhu": ("公孙止，待客讲礼，戒备陌生人", "庄中深处有私宅，请止步。"),
+    "guo": ("郭靖，认得杨过，一心护城", "过儿，医棚还缺药，你可愿搭把手？"),
+    "huang": ("黄蓉，认得杨过，负责药棚交接", "过儿，若带了药箱，请交到我手里。"),
+    "boatman": ("桃花岛渡口艄公，只熟悉沿岸路标", "听潮找岸，见刻石再转向桃林。"),
+    "yaoshi": ("黄药师，重见识，讨厌照本宣科", "你若记得怎么进来的，说给我听。"),
+    "porter": ("山下市集脚夫，惦记遗失的货单", "少侠，摊后的行商正在找一张货单。"),
+    "merchant": ("山下市集行商，需要找回货单", "货对不上账，得先找到那张单子。"),
+    "wheel_master": ("蒙古国师金轮法王，惯使金轮，正在市集暂歇", "你也要过这条官道？"),
+    "tea_keeper": ("山下市集的茶铺掌柜，熟悉市街和来往旅客", "赶路辛苦，檐下有个空位。"),
+    "yelv": ("耶律齐，沉稳有礼，在襄阳城墙接应守军", "城头风大，站到内侧说话。"),
 }
 JOURNEY_DIALOGUE_RULES = {
     "hong": [
@@ -76,7 +79,43 @@ JOURNEY_DIALOGUE_RULES = {
 NPC_ROLES = {
     "instructor": "终南山练武坪的教习，知道玩家在江湖中的身份是杨过",
     "keeper": "古墓派小龙女，认得杨过，话少，只知道古墓中亲历或获报的事",
+    "senior": "全真教清和，教晚辈拆招，愿意答谢送药的人",
+    "disciple": "全真教明远，负责演武场切磋，点到即止",
+    "sun": "孙婆婆，守着活死人墓，关心上山的孩子",
     **{name: profile[0] for name, profile in JOURNEY_NPCS.items()},
+}
+WORLD_TOPICS = {
+    "instructor": (("剑", "练", "口诀"), "口诀记得再熟，站不稳也没用。先在廊下看看师兄怎么起势。"),
+    "senior": (("剑", "练", "教"), "先学退半步。剑要收得住，才谈得上回锋。你来我身旁看一遍。"),
+    "disciple": (("剑", "练", "切磋"), "我先试一记横扫。看剑尖再动，急着出手容易露空。"),
+    "keeper": (("寒玉", "调息", "剑"), "寒玉床就在旁边。坐不住就下来，别逞强。"),
+    "sun": (("药", "伤", "好些"), "歇过这阵就好多了。劳你惦记，天黑前记得下山。"),
+    "merchant": (("药", "买", "卖"), "我收从山上采来的草药。要卖就让我看看成色，别把湿叶混进去。"),
+    "porter": (("货", "帮忙", "委托"), "我把货单落在摊边了。找着就交给行商，他认得那上头的印记。"),
+    "tea_keeper": (("茶", "歇", "市集"), "茶刚沏好，檐下可坐。要问去处，也等脚夫歇口气再问。"),
+    "wheel_master": (("轮", "武功", "切磋"), "手上使几具轮并不难，难的是手停了，力还收得住。"),
+    "hong": (("掌", "武功", "切磋"), "这一掌讲究留力。你若有心学，先看老叫花子怎样收掌。"),
+    "ouyang": (("武功", "招", "练"), "把方才那式演来看看。我只问气从何处起，别背给我听。"),
+    "valley_guest": (("花", "伤", "帮"), "刺扎在衣袖上了。要扶我，先往石径那边绕一步。"),
+    "guzhu": (("谷", "门", "药"), "庄门有人接引。里头有伤人的花，未经主人应允别过去。"),
+    "gongsun": (("花", "药", "路"), "沿着没有花的石径走。我可以告诉你在哪一处折回。"),
+    "guo": (("药", "帮", "城"), "医棚正缺人送药。若你愿意搭把手，带药箱去找蓉儿。"),
+    "huang": (("药", "帮", "城"), "先在医棚点过药箱，再交到我手里。少一包也得查清。"),
+    "boatman": (("路", "船", "岛"), "听见潮声便知道岸往哪边。看见刻石再转，桃林里别跟着花瓣走。"),
+    "yaoshi": (("路", "岛", "阵"), "只说你自己见过的。你过刻石之前，潮声是在左边还是右边？"),
+    "yelv": (("城", "守军", "换防"), "我待会儿要接应下一队守军。你若愿帮忙，就选一段城墙协守。"),
+}
+WORLD_EVENTS = {
+    "watch_duel": "你在雪脊旁看了半晌。看出刚才那掌为何只用七分力了吗？",
+    "show_form": "刚才那一式有些意思，再想想气是从哪里起的。",
+    "help_traveler": "那位受伤的旅人已经离开情花径。多亏你伸了手。",
+    "valley_gate": "方才见你到了内院门外。有事就在庄门说。",
+    "take_medicine": "我把药箱交给你了，路上小心些。",
+    "deliver_medicine": "你交来的药箱已经进了医棚，我才得空喘口气。",
+    "read_landmark": "你来问过辨路。记得刻石，也得听着潮声。",
+    "explain_path": "方才那条辨路的法子是你自己想出来的？倒有点意思。",
+    "take_errand": "我托你找那张货单，交给前面的行商便好。",
+    "report_errand": "那张货单多亏你找回来，我才能对上这笔账。",
 }
 
 
@@ -88,9 +127,61 @@ def bounded(text, limit):
     return byte_size(text) <= limit and "\0" not in text
 
 
+def world_dialogue(turn):
+    def latest(prefix):
+        return next((line[len(prefix):] for line in reversed(turn.history) if line.startswith(prefix)), "")
+
+    fact = latest("我亲历或获报的事：") or WORLD_EVENTS.get(latest("亲历事件："), "")
+    message = turn.message.strip()
+    words, topic = WORLD_TOPICS[turn.npc]
+    if any(word in message for word in ("说错", "打错", "更正", "重说")):
+        return topic if any(word in message for word in words) else "好，你重新说一遍，我听着。"
+    recall = any(word in message for word in ("记得", "刚才", "上次", "还认得"))
+    if recall:
+        previous = next((line[len("玩家："):] for line in reversed(turn.history)
+                         if line.startswith("玩家：") and line[len("玩家："):] != "你好。" and
+                         not any(word in line for word in ("记得", "刚才", "上次", "还认得"))), "")
+        if previous:
+            return "记得。你方才跟我说过：「" + previous + "」"
+        if fact:
+            return fact
+        return "还是头一回见你。这位小友是山下的孩童？" if turn.quest_state == "当地孩童" else "咱们还没说过几句话。你是来做什么的？"
+    if fact and any(word in message for word in ("卖过", "来过", "送过", "听说", "孙婆婆")):
+        return fact
+    if any(word in message for word in words):
+        return topic
+    if any(word in message for word in ("谢谢", "多谢", "告辞")):
+        return "好，路上当心。" if turn.npc != "keeper" else "嗯。门外石板滑。"
+    if message.rstrip("。！!？?") not in ("你好", "您好", "你们好"):
+        if message.rstrip("。！!？?") in ("在吗", "听得见吗"):
+            return "听得见。你接着说。"
+        return "这句我没听明白。你想问" + "、".join(words[:2]) + "，还是另有事？"
+    if turn.npc == "valley_guest" and "亲历事件：help_traveler" in turn.history:
+        return "多亏你扶我离开情花径。"
+    if fact:
+        return fact
+    if turn.npc in JOURNEY_NPCS:
+        if turn.quest_state == "当地孩童" and turn.npc in {"hong", "ouyang", "guo", "huang"}:
+            return "小友，来这里可有同伴？"
+        return JOURNEY_NPCS[turn.npc][1]
+    greetings = {
+        "instructor": "过儿，今日晨课你有何疑问？",
+        "senior": "你来得正好，我正练到起手那一剑。",
+        "disciple": "练武场空着。你想观招，还是下场走两式？",
+        "keeper": "过儿，过来坐。你有话要说？",
+        "sun": "石阶还湿，慢些走。"
+    }
+    if turn.quest_state == "当地孩童" and turn.npc in {"keeper", "instructor"}:
+        return "孩子，一个人上山来的？"
+    return greetings[turn.npc]
+
+
 def decide(turn):
     if turn.npc == "probe":
         return {"reply": "山门通信正常。"}
+
+    if turn.quest_state in ("少年杨过", "当地孩童"):
+        return {"reply": world_dialogue(turn)}
 
     if turn.npc in JOURNEY_NPCS:
         event = next((line.partition("：")[2] for line in reversed(turn.history)

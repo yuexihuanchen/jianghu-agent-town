@@ -361,10 +361,9 @@ func add_actor(role: String, at: Vector2, title: String) -> CharacterBody2D:
 	tag.add_theme_font_override("font", get_theme_default_font())
 	tag.add_theme_font_size_override("font_size", 15)
 	tag.add_theme_color_override("font_color", Color("#fff5df"))
-	var palette: Array = Actor.PALETTES.get(role, Actor.PALETTES["player"])
 	var background := StyleBoxFlat.new()
 	background.bg_color = Color("#1e2924e6") if role != "player" else Color("#783228ee")
-	background.border_color = Color(palette[4], 0.78) if role != "player" else Color("#e6c486")
+	background.border_color = Color("#c6b27e") if role != "player" else Color("#e6c486")
 	background.set_border_width_all(1)
 	background.set_corner_radius_all(6)
 	background.content_margin_left = 9
@@ -470,7 +469,7 @@ func show_scene(destination: String) -> void:
 	set_actor_location(senior, SENIOR, home)
 	set_actor_location(visitor, Vector2(585, 386) if scene == "tomb_room" else MARKET_KEEPER,
 		scene in ["tomb_room", "market"])
-	visitor.role = "longnu" if scene == "tomb_room" else "visitor"
+	visitor.role = "longnu" if scene == "tomb_room" else "tea_keeper"
 	recenter_title(visitor, "小龙女" if scene == "tomb_room" else "茶铺掌柜")
 	huashan_demo = 0.0
 	var summit_encounter := 0

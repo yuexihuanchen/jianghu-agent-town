@@ -18,9 +18,9 @@ from framing import read_frame, write_frame
 
 
 @contextmanager
-def running(command, *, env=None, console_group=False):
+def running(command, *, env=None, console_group=False, stdout=subprocess.PIPE):
     creationflags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" and console_group else 0
-    with subprocess.Popen(command, stdout=subprocess.PIPE, text=True, encoding="utf-8",
+    with subprocess.Popen(command, stdout=stdout, text=True, encoding="utf-8",
                           env=env, creationflags=creationflags) as process:
         try:
             yield process
@@ -66,17 +66,17 @@ def choose_port():
         return sock.getsockname()[1]
 
 
-def request(port, request_id):
-    with socket.create_connection(("127.0.0.1", port), timeout=3) as sock:
+def request(port, request_id, host="127.0.0.1"):
+    with socket.create_connection((host, port), timeout=3) as sock:
         write_frame(sock, {"op": "ping", "id": request_id})
         return read_frame(sock)
 
 
-def wait_for_game(game, port):
+def wait_for_game(game, port, host="127.0.0.1"):
     deadline = time.monotonic() + 5
     while game.poll() is None and time.monotonic() < deadline:
         try:
-            with socket.create_connection(("127.0.0.1", port), timeout=0.2):
+            with socket.create_connection((host, port), timeout=0.2):
                 return
         except OSError:
             time.sleep(0.05)

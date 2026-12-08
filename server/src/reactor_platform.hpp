@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <string>
 
 namespace zhongnan {
 
@@ -35,6 +36,6 @@ public:
     virtual void wake() = 0;
 };
 
-std::unique_ptr<ReactorPlatform> make_reactor_platform(std::uint16_t port);
+std::unique_ptr<ReactorPlatform> make_reactor_platform(std::uint16_t port, const std::string& address);
 
 }  // namespace zhongnan

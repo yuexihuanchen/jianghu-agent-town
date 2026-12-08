@@ -48,6 +48,7 @@ Json success() { return {{"ok", true}}; }
 
 struct Reactor::Impl {
     struct Connection {
+        std::shared_ptr<std::atomic<std::int64_t>> closed_ms = std::make_shared<std::atomic<std::int64_t>>(0);
         std::string input;
         std::string output;
         std::size_t sent = 0;
@@ -58,8 +59,8 @@ struct Reactor::Impl {
         Clock::time_point alarm{};
     };
 
-    Impl(std::uint16_t port, std::chrono::milliseconds chat_timeout, RequestHandler handler)
-        : io(make_reactor_platform(port)), handler(std::move(handler)), chat_timeout(chat_timeout) {}
+    Impl(std::uint16_t port, std::chrono::milliseconds chat_timeout, RequestHandler handler, const std::string& address)
+        : io(make_reactor_platform(port,address)), handler(std::move(handler)), chat_timeout(chat_timeout) {}
 
     void arm(std::uint64_t key, Connection& connection) {
         timers.erase({connection.alarm, key});
@@ -74,6 +75,7 @@ struct Reactor::Impl {
         auto found = connections.find(key);
         if (found == connections.end()) return;
         auto& connection = found->second;
+        connection.closed_ms->store(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count());
         for (const auto& entry : connection.pending) entry.second->control->cancel();
         timers.erase({connection.alarm, key});
         io->close(key);
@@ -135,12 +137,12 @@ struct Reactor::Impl {
             send_response(key, std::move(response));
             return;
         }
-        const auto budget = op == "chat" ? chat_timeout : request_timeout;
+        const auto budget = (op == "chat" || op == "life_chat") ? chat_timeout : request_timeout;
         message.erase("id");
         message.erase("op");
         auto request = std::make_shared<const Request>(Request{
             key, std::move(id), std::move(op), connection.player,
-            std::move(message), std::make_shared<RequestControl>(Clock::now() + budget)});
+            std::move(message), connection.closed_ms, std::make_shared<RequestControl>(Clock::now() + budget)});
         connection.pending.emplace(request->id, request);
         connection.opening_session = request->op == "guest";
         arm(key, connection);
@@ -300,8 +302,8 @@ struct Reactor::Impl {
     std::deque<Task> completions;
 };
 
-Reactor::Reactor(std::uint16_t port, std::chrono::milliseconds chat_timeout, RequestHandler handler)
-    : impl_(std::make_unique<Impl>(port, chat_timeout, std::move(handler))) {}
+Reactor::Reactor(std::uint16_t port, std::chrono::milliseconds chat_timeout, RequestHandler handler, const std::string& address)
+    : impl_(std::make_unique<Impl>(port, chat_timeout, std::move(handler),address)) {}
 Reactor::~Reactor() {
     while (!impl_->connections.empty()) impl_->disconnect(impl_->connections.begin()->first);
 }

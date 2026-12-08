@@ -367,3 +367,14 @@ static func choices_for(npc: String, scene: String, stage: int, growth: Dictiona
 static func portrait_spec(npc: String) -> Dictionary:
 	var raw: Array = PORTRAIT_MAP.get(npc, PORTRAIT_MAP["player"])
 	return {"sheet": PORTRAIT_SHEETS[raw[0]], "col": int(raw[1]), "row": int(raw[2]), "title": raw[3]}
+const SHARED_CHAPTERS := [
+	["终南初醒", "在全真庭院找清和师兄学剑。也可以先出山，沿药圃小径探索。"],
+	["活死人墓", "去古墓石室研读《玉女心经》，也可从断肠崖潜往谷底石屋。"],
+	["市集风波", "帮脚夫找到夹在货箱边的货单，再到行商处交还。"],
+	["江湖四炼", "四地历练已完成 %d/4。可以登华山、访绝情谷、送药至襄阳或渡海去桃花岛。"],
+	["江湖逍遥", "四地历练已完成。可去襄阳协防，或者循雕踪寻找剑冢和练剑溪谷。"],
+]
+
+static func shared_chapter_info(chapter: int, trials: int) -> Array:
+	var entry: Array = SHARED_CHAPTERS[chapter-1]
+	return [entry[0], entry[1] % trials if chapter==4 else entry[1]]

@@ -20,3 +20,18 @@ func _ready() -> void:
 func show_scene(destination: String) -> void:
 	texture = SCENES[destination]
 	scale = WORLD_SIZE / texture.get_size()
+
+
+const JOURNEY_ATLAS := preload("res://art/jianghu-journeys.png")
+const QUADRANTS := {"huashan": Vector2.ZERO, "jueqing_valley": Vector2.RIGHT,
+	"xiangyang": Vector2.DOWN, "peach_island": Vector2.ONE}
+
+
+static func texture_for(destination: String) -> Texture2D:
+	if QUADRANTS.has(destination):
+		var panel := AtlasTexture.new()
+		panel.atlas = JOURNEY_ATLAS
+		var size := JOURNEY_ATLAS.get_size() / 2.0
+		panel.region = Rect2(QUADRANTS[destination] * size, size)
+		return panel
+	return SCENES[destination]

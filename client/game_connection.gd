@@ -1,7 +1,7 @@
 extends Node
 
 const MAX_FRAME := 65536
-const HOST := "127.0.0.1"
+var host := "127.0.0.1"
 
 var port := 17860
 var socket := StreamPeerTCP.new()
@@ -18,7 +18,7 @@ func close() -> void:
 
 func open() -> bool:
 	close()
-	if socket.connect_to_host(HOST, port) != OK:
+	if socket.connect_to_host(host, port) != OK:
 		return false
 	var deadline := Time.get_ticks_msec() + 2200
 	while Time.get_ticks_msec() < deadline:
@@ -61,7 +61,7 @@ func request(op: String, fields: Dictionary, request_id: String) -> Dictionary:
 	writer.put_data(payload)
 	var frame := writer.data_array
 	var offset := 0
-	var deadline := Time.get_ticks_msec() + (19000 if op == "chat" else 4500)
+	var deadline := Time.get_ticks_msec() + (19000 if op in ["chat","life_chat"] else 4500)
 	while Time.get_ticks_msec() < deadline:
 		socket.poll()
 		if socket.get_status() != StreamPeerTCP.STATUS_CONNECTED:
