@@ -11,6 +11,8 @@ struct sqlite3_stmt;
 
 namespace zhongnan {
 
+class CachedStatement;
+
 class DbConnection {
 public:
     enum class Mode { read_write, read_only };
@@ -20,8 +22,8 @@ public:
 
     DbConnection(const DbConnection&) = delete;
     DbConnection& operator=(const DbConnection&) = delete;
-    DbConnection(DbConnection&& other) noexcept;
-    DbConnection& operator=(DbConnection&& other) noexcept;
+    DbConnection(DbConnection&&) = delete;
+    DbConnection& operator=(DbConnection&&) = delete;
 
     sqlite3* raw() const noexcept { return db_; }
     const std::string& path() const noexcept { return path_; }
@@ -37,12 +39,26 @@ public:
     [[noreturn]] void throw_last_error() const;
 
 private:
+    friend class CachedStatement;
+
+    struct CachedEntry {
+        sqlite3_stmt* stmt = nullptr;
+        bool in_use = false;
+    };
+
+    struct StatementCheckout {
+        sqlite3_stmt* stmt = nullptr;
+        bool* in_use = nullptr;
+        bool transient = false;
+    };
+
+    StatementCheckout checkout_statement(const char* sql);
     void close() noexcept;
 
     std::string path_;
     Mode mode_ = Mode::read_write;
     sqlite3* db_ = nullptr;
-    std::map<std::string, sqlite3_stmt*, std::less<>> statements_;
+    std::map<std::string, CachedEntry, std::less<>> statements_;
 };
 
 class CachedStatement {
@@ -63,6 +79,8 @@ public:
 private:
     DbConnection* conn_ = nullptr;
     sqlite3_stmt* stmt_ = nullptr;
+    bool* in_use_ = nullptr;
+    bool transient_ = false;
 };
 
 class DbTransaction {

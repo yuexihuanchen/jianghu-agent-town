@@ -4,7 +4,6 @@
 
 #include <stdexcept>
 #include <string_view>
-#include <utility>
 
 namespace zhongnan {
 namespace {
@@ -52,30 +51,10 @@ DbConnection::~DbConnection() {
     close();
 }
 
-DbConnection::DbConnection(DbConnection&& other) noexcept
-    : path_(std::move(other.path_)),
-      mode_(other.mode_),
-      db_(std::exchange(other.db_, nullptr)),
-      statements_(std::move(other.statements_)) {
-    other.statements_.clear();
-}
-
-DbConnection& DbConnection::operator=(DbConnection&& other) noexcept {
-    if (this != &other) {
-        close();
-        path_ = std::move(other.path_);
-        mode_ = other.mode_;
-        db_ = std::exchange(other.db_, nullptr);
-        statements_ = std::move(other.statements_);
-        other.statements_.clear();
-    }
-    return *this;
-}
-
 void DbConnection::close() noexcept {
-    for (auto& [sql, stmt] : statements_) {
-        if (stmt != nullptr) {
-            sqlite3_finalize(stmt);
+    for (auto& [sql, entry] : statements_) {
+        if (entry.stmt != nullptr) {
+            sqlite3_finalize(entry.stmt);
         }
     }
     statements_.clear();
@@ -95,16 +74,16 @@ sqlite3_stmt* DbConnection::acquire_statement(const char* sql) {
     const std::string_view key(sql);
     const auto found = statements_.find(key);
     if (found != statements_.end()) {
-        sqlite3_reset(found->second);
-        sqlite3_clear_bindings(found->second);
-        return found->second;
+        sqlite3_reset(found->second.stmt);
+        sqlite3_clear_bindings(found->second.stmt);
+        return found->second.stmt;
     }
     sqlite3_stmt* stmt = nullptr;
     if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK) {
         throw_last_error();
     }
     try {
-        statements_.emplace(std::string(key), stmt);
+        statements_.emplace(std::string(key), CachedEntry{stmt, false});
     } catch (...) {
         sqlite3_finalize(stmt);
         throw;
@@ -112,29 +91,70 @@ sqlite3_stmt* DbConnection::acquire_statement(const char* sql) {
     return stmt;
 }
 
+DbConnection::StatementCheckout DbConnection::checkout_statement(const char* sql) {
+    const std::string_view key(sql);
+    const auto found = statements_.find(key);
+    if (found != statements_.end()) {
+        if (!found->second.in_use) {
+            found->second.in_use = true;
+            sqlite3_reset(found->second.stmt);
+            sqlite3_clear_bindings(found->second.stmt);
+            return StatementCheckout{found->second.stmt, &found->second.in_use, false};
+        }
+        sqlite3_stmt* transient = nullptr;
+        if (sqlite3_prepare_v2(db_, sql, -1, &transient, nullptr) != SQLITE_OK) {
+            throw_last_error();
+        }
+        return StatementCheckout{transient, nullptr, true};
+    }
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK) {
+        throw_last_error();
+    }
+    try {
+        auto [it, inserted] = statements_.emplace(std::string(key), CachedEntry{stmt, true});
+        (void)inserted;
+        return StatementCheckout{stmt, &it->second.in_use, false};
+    } catch (...) {
+        sqlite3_finalize(stmt);
+        throw;
+    }
+}
+
 int DbConnection::changes() const noexcept {
-    return sqlite3_changes(db_);
+    return db_ ? sqlite3_changes(db_) : 0;
 }
 
 int DbConnection::total_changes() const noexcept {
-    return sqlite3_total_changes(db_);
+    return db_ ? sqlite3_total_changes(db_) : 0;
 }
 
 std::int64_t DbConnection::last_insert_rowid() const noexcept {
-    return sqlite3_last_insert_rowid(db_);
+    return db_ ? sqlite3_last_insert_rowid(db_) : 0;
 }
 
 [[noreturn]] void DbConnection::throw_last_error() const {
     throw std::runtime_error(db_ ? sqlite3_errmsg(db_) : "sqlite database closed");
 }
 
-CachedStatement::CachedStatement(DbConnection& conn, const char* sql)
-    : conn_(&conn), stmt_(conn.acquire_statement(sql)) {}
+CachedStatement::CachedStatement(DbConnection& conn, const char* sql) : conn_(&conn) {
+    const auto checkout = conn.checkout_statement(sql);
+    stmt_ = checkout.stmt;
+    in_use_ = checkout.in_use;
+    transient_ = checkout.transient;
+}
 
 CachedStatement::~CachedStatement() {
     if (stmt_ != nullptr) {
-        sqlite3_reset(stmt_);
-        sqlite3_clear_bindings(stmt_);
+        if (transient_) {
+            sqlite3_finalize(stmt_);
+        } else {
+            sqlite3_reset(stmt_);
+            sqlite3_clear_bindings(stmt_);
+            if (in_use_ != nullptr) {
+                *in_use_ = false;
+            }
+        }
     }
 }
 

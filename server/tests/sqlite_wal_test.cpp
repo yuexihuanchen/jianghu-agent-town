@@ -123,6 +123,50 @@ TEST(SqliteWalTest, PreparedStatementCacheReusesAndResetsCleanly) {
     EXPECT_EQ(conn.cached_statement_count(), 3u);
 }
 
+TEST(SqliteWalTest, ReentrantCachedStatementWithIdenticalSql) {
+    zhongnan::DbConnection conn(":memory:", zhongnan::DbConnection::Mode::read_write);
+    conn.execute("CREATE TABLE items (grp INTEGER NOT NULL, val INTEGER NOT NULL);");
+    for (int g = 1; g <= 2; ++g) {
+        for (int v = 1; v <= 3; ++v) {
+            zhongnan::CachedStatement ins(conn, "INSERT INTO items(grp, val) VALUES (?, ?)");
+            ins.bind(1, g);
+            ins.bind(2, g * 10 + v);
+            ins.write();
+        }
+    }
+
+    const char* query_sql = "SELECT val FROM items WHERE grp = ? ORDER BY val";
+    std::vector<std::pair<std::int64_t, std::int64_t>> pairs;
+    {
+        zhongnan::CachedStatement outer(conn, query_sql);
+        outer.bind(1, 1);
+        while (outer.row()) {
+            const auto outer_val = outer.integer(0);
+            zhongnan::CachedStatement inner(conn, query_sql);
+            inner.bind(1, 2);
+            while (inner.row()) {
+                pairs.emplace_back(outer_val, inner.integer(0));
+            }
+        }
+    }
+
+    ASSERT_EQ(pairs.size(), 9u);
+    EXPECT_EQ(pairs.front().first, 11);
+    EXPECT_EQ(pairs.front().second, 21);
+    EXPECT_EQ(pairs.back().first, 13);
+    EXPECT_EQ(pairs.back().second, 23);
+
+    // After both statements destruct, the cached entry must be reusable cleanly.
+    const auto cached_before = conn.cached_statement_count();
+    {
+        zhongnan::CachedStatement reuse(conn, query_sql);
+        reuse.bind(1, 1);
+        ASSERT_TRUE(reuse.row());
+        EXPECT_EQ(reuse.integer(0), 11);
+    }
+    EXPECT_EQ(conn.cached_statement_count(), cached_before);
+}
+
 TEST(SqliteWalTest, SteadyStateLookDoesNotWriteDatabase) {
     TempDir temp("wal_look");
     const std::string db_path = temp.file("world.sqlite3");
