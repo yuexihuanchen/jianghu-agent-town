@@ -26,6 +26,7 @@ public:
     Json guest(RequestControl* control = nullptr);
     std::optional<std::int64_t> resume(const std::string& token);
     Json state(std::int64_t player);
+    Json life_guide(std::int64_t player);
     Json life(std::int64_t player, std::uint64_t connection, const std::string& request,
               const Json& input, RequestControl* control,
               std::shared_ptr<std::atomic<std::int64_t>> closed = {});

@@ -20,6 +20,7 @@ const ROLES := {
 static var hit_image: Image
 static var expansion_hit_image: Image
 
+var beacon := ""
 var wooden_sword := false
 var held_weapon := ""
 var role := "player"
@@ -122,6 +123,7 @@ func _draw() -> void:
 	draw_texture_rect_region(atlas,sprite_bounds(),portrait_region(role),tint)
 	draw_set_transform(Vector2.ZERO, 0, Vector2.ONE * visual_scale)
 	draw_action(side)
+	if not beacon.is_empty(): draw_beacon(Vector2.ZERO)
 
 
 func draw_action(side: float) -> void:
@@ -157,3 +159,34 @@ func draw_action(side: float) -> void:
 		for dot in 3:
 			var active := action == "talk" or dot == int(pose_clock*4.0)%3
 			draw_circle(bubble+Vector2((dot-1)*6,0),1.7,Color("#f5ddb1") if active else Color("#6e6557"))
+
+
+func draw_beacon(body: Vector2) -> void:
+	var float_y := sin(Time.get_ticks_msec() * 0.006) * 2.8
+	var top := body + Vector2(0.0, -76.0 + float_y)
+	var bg := Color("#b84330")
+	var fg := Color("#fff5d6")
+	var ring := Color("#f1cc78")
+	if beacon == "◆":
+		bg = Color("#2f685c")
+		ring = Color("#92e0cf")
+	elif beacon == "✓":
+		bg = Color("#4c6c4e")
+		ring = Color("#b9dfb2")
+	elif beacon == "⚔":
+		bg = Color("#8f2424")
+		ring = Color("#f6a46b")
+	draw_circle(top, 11.5, ring, true, -1.0, true)
+	draw_circle(top, 9.5, bg, true, -1.0, true)
+	if beacon == "◆":
+		draw_colored_polygon(PackedVector2Array([top + Vector2(0, -5), top + Vector2(4.5, 0),
+			top + Vector2(0, 5), top + Vector2(-4.5, 0)]), fg)
+	elif beacon == "✓":
+		draw_polyline(PackedVector2Array([top + Vector2(-4, 0), top + Vector2(-1, 3.5), top + Vector2(4.5, -3.5)]), fg, 2.2, true)
+	elif beacon == "⚔":
+		draw_line(top + Vector2(-4.5, 4.5), top + Vector2(4.5, -4.5), fg, 2.0, true)
+		draw_line(top + Vector2(4.5, 4.5), top + Vector2(-4.5, -4.5), fg, 2.0, true)
+	else:
+		# Crisp exclamation glyph without relying on fallback font CJK glyphs.
+		draw_line(top + Vector2(0, -5.2), top + Vector2(0, 1.2), fg, 2.5, true)
+		draw_circle(top + Vector2(0, 4.5), 1.4, fg)

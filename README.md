@@ -1,8 +1,10 @@
 # 终南山 · 江湖轮回
 
+**C++17 服务端项目。** Linux 使用 epoll Reactor，Windows 和 macOS 使用 Boost.Asio。C++ 负责会话、超时、权威状态、武器归属、SQLite 事务和幂等重放。Godot 客户端负责呈现，Python Agent 通过有界 gRPC 队列提供 NPC 对话。
+
 本分支提供双人像素玩法。准备下文列出的依赖后，从项目根目录运行 `python -m jianghu --two-lives`，会打开两个连接同一世界的窗口。也可以在可信局域网创建并加入世界。见[多人试玩与存档说明](docs/two-lives-play.md)。
 
-[江湖轮回多人玩法](#江湖轮回多人玩法) · [GitHub 默认分支](https://github.com/yuexihuanchen/jianghu-agent-town/tree/main) · [原版 Windows 试玩包](#windows-试玩包)
+[江湖轮回多人玩法](#江湖轮回多人玩法) · [C++ 服务端实现](#服务端实现) · [GitHub 默认分支](https://github.com/yuexihuanchen/jianghu-agent-town/tree/main) · [原版 Windows 试玩包](#windows-试玩包)
 
 从全真教内院起步的 2D 武侠原型。玩家穿越成断臂前的杨过，可以在行旅手札填写或修改江湖化名，可随师父和师兄学重阳剑法，也可直接走出山门，沿驿道前往活死人墓或山下市街，也可从市集探访华山、绝情谷、襄阳和桃花岛。Godot 负责行走与切磋，C++ 服务端维护成长、出山和档案，Python Agent 负责当地人物对话、个别见闻和工具调用提议。默认使用离线 Mock，下载源码后可以在本机试玩，无需模型密钥。
 
@@ -24,7 +26,11 @@
 
 在全真教从少年杨过起步，可以学剑、下山采药交易或出游。死亡后会在山下一户人家开启新一世，已经发生的共享事件和同伴进度会保留。左右方向键或 **A / D** 移动，**↑ / ↓** 切换当前可选动作，**E** 互动。交谈后按 **T** 输入，**Enter** 发送，**Esc** 收起输入或离开对话。
 
-![全真教的 NPC 对话与练剑提示](docs/gameplay/reincarnation/dialogue.png)
+合并版在多人入口增加 **F3 行旅手札**。C++ 按当前世数读取修习与历练记录并返回章节进度，客户端只在打开手札时读取。章节是探索提示，地图仍可自由访问。默认启动的单人入口保留原版的五章剧情和任务引导。
+
+| NPC 对话 | 行旅手札 |
+| --- | --- |
+| ![全真教的 NPC 对话与练剑提示](docs/gameplay/reincarnation/dialogue.png) | ![多人模式的行旅手札](docs/gameplay/reincarnation/chapter-guide.png) |
 
 ### 断肠崖与绝情谷底
 

@@ -408,6 +408,10 @@ private:
             life_chat(request);
             return;
         }
+        if (request->op == "life_guide" && request->input.empty()) {
+            database(request, [this, request] { return reply(quest_.life_guide(*request->player)); });
+            return;
+        }
         if (request->op == "life") {
             database(request, [this, request] {
                 return reply(quest_.life(*request->player, request->connection, request->id,

@@ -2,11 +2,7 @@
 
 在源码根目录运行 `python -m jianghu --two-lives` 会开启同一世界的两个本机 Godot 窗口。两个窗口各有一个玩家凭证。任意一个退出后，另一位玩家可以继续游玩。最后一个窗口退出时收起服务。
 
-首次构建需要 README 中列出的 C++、Python 和 Godot 环境。已构建的本机 Windows 独立工作区可以用下面的 PowerShell 命令复用现有工具。
-
-```powershell
-python -m jianghu --two-lives --skip-build --build-dir build/npc-preview --runtime-python ..\..\.local\portable-venv\Scripts\python.exe --godot ..\..\.local\godot-4.5.1\Godot_v4.5.1-stable_win64.exe
-```
+首次构建需要 README 中列出的 C++、Python 和 Godot 环境。后续可加 `--skip-build` 复用当前工作区的构建。
 
 默认新版档案位于 `.local/play/save/two-lives`。使用 `--save-dir` 可指定另一个存档父目录。原版默认启动仍进入原有庭院。
 
@@ -33,6 +29,8 @@ python -m jianghu --join-world 192.168.1.23 --profile-name friend
 ## 十分钟试玩
 
 左右方向键或 A/D 控制角色沿场景小径移动。走到地面标记处按 E 互动；同一个地点有多种动作时，按上下方向键切换。按 F2 打开化名输入框。
+
+按 F3 查看行旅章节。服务端按此生的习武和委托记录计算进度，可以自由改道或稍后再完成。
 
 重阳宫中，左侧的赵志敬先考口诀，中央可观招或向师兄请教，走到山门即可离开。找弟子切磋时，看见横扫选俯身，遇到低刺选格挡。山门外左侧林径通向古墓，右侧通往市集。进入石室后才遇到小龙女，也可在寒玉床旁调息。
 

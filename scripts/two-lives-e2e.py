@@ -348,6 +348,10 @@ def check_expansion(binary):
         first, second = Player(port), Player(port)
         for player in (first, second):
             stack.callback(player.close)
+            assert player.act("look")["ok"]
+            assert player.send("life_guide")["chapter"] == 1
+        assert first.act("learn")["ok"]
+        assert first.send("life_guide")["chapter"] == 2
 
         def walk(player, target):
             tile = player.act("look")["tile"]
@@ -371,6 +375,7 @@ def check_expansion(binary):
         assert "keeper" in {npc["id"] for npc in first.act("look")["residents"]}
         walk(first, 4)
         assert first.act("study_jade")["ok"]
+        assert first.send("life_guide")["chapter"] == 3
         route(first, [("cliff_pool", 0), ("heartbreak_cliff", 0), ("jueqing_valley", 0), ("market", None)])
         route(second, [("trail", None), ("market", None)])
         for player in (first, second):

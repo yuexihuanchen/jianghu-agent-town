@@ -17,6 +17,10 @@ const Actor = preload("res://courtyard_actor.gd")
 const CharacterCard = preload("res://character_card.gd")
 const TrailArt = preload("res://trail_art.gd")
 const Journeys = preload("res://journeys.gd")
+const Story = preload("res://story.gd")
+const SHARED_RESIDENT_POINTS := {"hong":Vector2(445,389), "ouyang":Vector2(667,404),
+	"valley_guest":Vector2(418,460), "guzhu":Vector2(512,335), "boatman":Vector2(433,425),
+	"yaoshi":Vector2(704,405)}
 const ExpansionArt = preload("res://expansion_art.gd")
 const EXPANSION := {
 	"heartbreak_cliff":"绝情谷 · 断肠崖", "cliff_pool":"断肠崖 · 深潭水洞", "hidden_vale":"绝情谷底 · 玉蜂石屋",
@@ -159,6 +163,11 @@ func verify_coop() -> void:
 	var other := "同游乙" if first else "同游甲"
 	await rename_actor("同游甲" if first else "同游乙")
 	if first:
+		await verify_key(KEY_F3)
+		if not reading_dialogue or not dialogue_speaker.text.contains("终南初醒"):
+			get_tree().quit(1)
+			return
+		await verify_key(KEY_ESCAPE)
 		await verify_walk_to(4)
 		await verify_key(KEY_E)
 		if not reading_dialogue or speaking_with != "disciple" or not story.text.contains("练武场"):
@@ -414,6 +423,16 @@ func rename_actor(value: String) -> void:
 
 func refresh() -> void:
 	await act("look")
+
+func read_chapter() -> void:
+	busy = true
+	var answer := await wire.request("life_guide",{},wire.new_id())
+	if answer.get("ok",false):
+		var entry := Story.shared_chapter_info(int(answer.chapter),int(answer.trials))
+		say(entry[1],"行旅手札 · "+str(entry[0]))
+	else:
+		say("暂时无法查看行旅进度。")
+	busy = false
 
 func act(verb: String) -> void:
 	if busy: return
@@ -777,6 +796,9 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		alias.grab_focus()
 		return
 	if alias.has_focus() or busy or state.is_empty(): return
+	if event.keycode == KEY_F3 and not event.echo:
+		read_chapter()
+		return
 	if event.keycode == KEY_J and not event.echo:
 		var entry: Dictionary = state.get("journal",{})
 		var clue := "尚无待赴的约定。"
@@ -893,7 +915,8 @@ func _process(delta: float) -> void:
 			var person: Array = Journeys.PEOPLE[id]
 			if person[1] != scene: continue
 			present[id] = true
-			show_actor(id,id,person[2]*Vector2(1.44,1.35)+Vector2(22,-22),false,false)
+			var marker: Vector2 = SHARED_RESIDENT_POINTS.get(id,person[2])
+			show_actor(id,id,marker*Vector2(1.44,1.35)+Vector2(22,-22),false,false)
 	for resident in state.get("residents",[]):
 		var id := str(resident.id)
 		var role := "longnu" if id=="keeper" else id
@@ -944,7 +967,7 @@ func _draw() -> void:
 	draw_rect(Rect2(0,0,1440,66),Color("#152124cf"))
 	draw_rect(Rect2(0,855,1440,45),Color("#152124dd"))
 	var font := ThemeDB.fallback_font
-	draw_string(font,Vector2(26,882),"← →  行走     E  互动     ↑ ↓  切换     J  手札     F2  化名",HORIZONTAL_ALIGNMENT_LEFT,-1,17,Color("#e9d9b9"))
+	draw_string(font,Vector2(26,882),"← →  行走     E  互动     ↑ ↓  切换     J  约定     F2  化名     F3  行旅手札",HORIZONTAL_ALIGNMENT_LEFT,-1,17,Color("#e9d9b9"))
 	var route := scene_route(scene)
 	for tile in interactions_for(scene):
 		var point: Vector2 = route[tile]
