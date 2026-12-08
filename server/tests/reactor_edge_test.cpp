@@ -8,8 +8,10 @@
 #endif
 
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <cstring>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <thread>
@@ -169,6 +171,25 @@ struct ReactorRunner {
     }
 };
 
+struct Signal {
+    std::mutex mu;
+    std::condition_variable cv;
+    bool set = false;
+
+    void notify() {
+        {
+            std::lock_guard<std::mutex> lock(mu);
+            set = true;
+        }
+        cv.notify_all();
+    }
+
+    bool wait_for(std::chrono::milliseconds timeout) {
+        std::unique_lock<std::mutex> lock(mu);
+        return cv.wait_for(lock, timeout, [this] { return set; });
+    }
+};
+
 TEST(ReactorEdgeTest, HalfCloseDeliversLastFrameReply) {
     [[maybe_unused]] WinsockGuard winsock;
     const std::uint16_t port = pick_free_port();
@@ -220,6 +241,72 @@ TEST(ReactorEdgeTest, HalfCloseDeliversLastFrameReply) {
         EXPECT_EQ((*reply)["ok"].get<bool>(), true);
         EXPECT_EQ((*reply)["id"].get<std::string>(), "big-half");
         EXPECT_EQ((*reply)["payload_len"].get<std::size_t>(), 20000u);
+
+        char trailing = 0;
+        EXPECT_EQ(::recv(client.fd, &trailing, 1, 0), 0);
+    }
+
+    // Test 3: >128KB burst (5 x 50KB frames) + immediate SHUT_WR exceeds the 16 x 8KB per-tick read cap.
+    // Hold the reactor briefly inside a warmup request while the client buffers all 250KB + FIN into the
+    // already-established socket so the next epoll_wait delivers EPOLLIN|EPOLLRDHUP with >128KB queued.
+    {
+        const std::uint16_t burst_port = pick_free_port();
+        ASSERT_NE(burst_port, 0u);
+        Signal warmup_started;
+        Signal burst_queued;
+        zhongnan::Reactor* burst_reactor_ptr = nullptr;
+        zhongnan::Reactor burst_reactor(
+            burst_port, 500ms,
+            [&](std::shared_ptr<const zhongnan::Request> req) {
+                if (req->id == "warmup") {
+                    warmup_started.notify();
+                    burst_queued.wait_for(200ms);
+                }
+                burst_reactor_ptr->finish(*req, zhongnan::Json{
+                                                    {"ok", true},
+                                                    {"echo", req->op},
+                                                    {"payload_len", req->input.value("blob", std::string{}).size()},
+                                                });
+            },
+            "127.0.0.1");
+        burst_reactor_ptr = &burst_reactor;
+        ReactorRunner burst_runner(burst_reactor);
+
+        ScopedSocket client(connect_loopback(burst_port));
+        ASSERT_NE(client.fd, kInvalidSocket);
+        int buf_bytes = 512 * 1024;
+        setsockopt(client.fd, SOL_SOCKET, SO_SNDBUF, reinterpret_cast<const char*>(&buf_bytes), sizeof(buf_bytes));
+
+        ASSERT_TRUE(send_all(client.fd, make_frame({{"id", "warmup"}, {"op", "ping"}})));
+        ASSERT_TRUE(warmup_started.wait_for(2000ms));
+
+        std::string burst;
+        constexpr int kBurstFrames = 5;
+        for (int i = 0; i < kBurstFrames; ++i) {
+            std::string blob(50000, static_cast<char>('a' + i));
+            burst.append(make_frame({{"id", "burst-" + std::to_string(i)}, {"op", "ping"}, {"blob", blob}}));
+        }
+
+        bool sent_ok = false;
+        std::thread sender([&] {
+            sent_ok = send_all(client.fd, burst);
+            if (sent_ok) shutdown_write(client.fd);
+            burst_queued.notify();
+        });
+        sender.join();
+        ASSERT_TRUE(sent_ok);
+
+        const auto warmup_reply = read_frame(client.fd);
+        ASSERT_TRUE(warmup_reply.has_value());
+        EXPECT_EQ((*warmup_reply)["id"].get<std::string>(), "warmup");
+
+        for (int i = 0; i < kBurstFrames; ++i) {
+            const auto reply = read_frame(client.fd);
+            ASSERT_TRUE(reply.has_value());
+            EXPECT_EQ((*reply)["ok"].get<bool>(), true);
+            EXPECT_EQ((*reply)["id"].get<std::string>(), "burst-" + std::to_string(i));
+            EXPECT_EQ((*reply)["payload_len"].get<std::size_t>(), 50000u);
+        }
 
         char trailing = 0;
         EXPECT_EQ(::recv(client.fd, &trailing, 1, 0), 0);
@@ -292,7 +379,7 @@ TEST(ReactorEdgeTest, EpollEmfileDoesNotCrashServer) {
         // Server should drain and close extra_fd via idle_fd_ without crashing.
         char probe = 0;
         const auto dropped_res = ::recv(extra_fd, &probe, 1, 0);
-        if (dropped_res > 0) _exit(19);
+        if (!(dropped_res == 0 || (dropped_res < 0 && errno == ECONNRESET))) _exit(19);
 
         // Existing client must still receive valid replies!
         if (!send_all(existing_fd, make_frame({{"id", "after"}, {"op", "ping"}}))) _exit(20);

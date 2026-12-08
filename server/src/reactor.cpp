@@ -112,8 +112,8 @@ public:
                 key,
                 (event.events & EPOLLIN) != 0,
                 (event.events & EPOLLOUT) != 0,
-                (event.events & (EPOLLHUP | EPOLLRDHUP)) != 0,
-                (event.events & EPOLLERR) != 0,
+                (event.events & EPOLLRDHUP) != 0,
+                (event.events & (EPOLLERR | EPOLLHUP)) != 0,
             };
         }
         return size;

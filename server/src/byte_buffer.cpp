@@ -1,7 +1,8 @@
 #include "byte_buffer.hpp"
 
-#include <algorithm>
 #include <cstring>
+#include <limits>
+#include <stdexcept>
 
 namespace zhongnan {
 
@@ -19,9 +20,16 @@ void ByteBuffer::append(const char* data, std::size_t len) {
             write_idx_ = readable;
         }
         if (buffer_.size() - write_idx_ < len) {
+            if (len > std::numeric_limits<std::size_t>::max() - write_idx_) {
+                throw std::length_error("ByteBuffer overflow");
+            }
             const std::size_t required = write_idx_ + len;
             std::size_t next_size = buffer_.empty() ? 4096 : buffer_.size();
             while (next_size < required) {
+                if (next_size > std::numeric_limits<std::size_t>::max() / 2) {
+                    next_size = required;
+                    break;
+                }
                 next_size *= 2;
             }
             buffer_.resize(next_size);

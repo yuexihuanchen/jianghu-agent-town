@@ -146,23 +146,23 @@ struct Reactor::Impl {
         handler(std::move(request));
     }
 
-    void read_ready(std::uint64_t key) {
+    bool read_ready(std::uint64_t key) {
         std::array<char, 8192> buffer{};
         for (int iter = 0; iter < 16; ++iter) {
             auto found = connections.find(key);
-            if (found == connections.end()) return;
+            if (found == connections.end()) return true;
             auto& connection = found->second;
             const auto count = io->receive(key, buffer.data(), buffer.size());
             if (count == -2) {
                 disconnect(key);
-                return;
+                return true;
             }
             if (count == -1) {
                 connection.peer_eof = true;
                 io->stop_reading(key);
-                return;
+                return true;
             }
-            if (count == 0) return;
+            if (count == 0) return true;
             connection.idle = Clock::now() + idle_timeout;
             connection.input.append(buffer.data(), static_cast<std::size_t>(count));
             while (connection.input.readable_bytes() >= 4) {
@@ -173,16 +173,17 @@ struct Reactor::Impl {
                 }
                 if (size == 0 || size > max_frame) {
                     disconnect(key);
-                    return;
+                    return true;
                 }
                 if (view.size() < 4 + size) break;
                 auto message = decode_frame(view.data() + 4, size);
                 connection.input.consume(4 + size);
                 dispatch(key, std::move(message));
-                if (!connections.count(key)) return;
+                if (!connections.count(key)) return true;
             }
             arm(key, connection);
         }
+        return false;
     }
 
     void write_ready(std::uint64_t key) {
@@ -291,11 +292,12 @@ struct Reactor::Impl {
                         disconnect(event.key);
                         continue;
                     }
-                    if (event.readable) read_ready(event.key);
+                    bool drained = true;
+                    if (event.readable) drained = read_ready(event.key);
                     if (event.writable && connections.count(event.key)) write_ready(event.key);
                     if (connections.count(event.key)) {
                         auto& connection = connections.at(event.key);
-                        if (event.peer_closed && !connection.peer_eof) {
+                        if (event.peer_closed && (!event.readable || drained) && !connection.peer_eof) {
                             connection.peer_eof = true;
                             io->stop_reading(event.key);
                         }

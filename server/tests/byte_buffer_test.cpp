@@ -6,6 +6,8 @@
 #include <gtest/gtest.h>
 #endif
 
+#include <limits>
+#include <stdexcept>
 #include <string>
 
 namespace {
@@ -87,6 +89,13 @@ TEST(ByteBufferTest, LargeMultiChunkAppendAndZeroInitialCapacity) {
         expected.append(extra);
         EXPECT_EQ(buf.readable(), std::string_view(expected).substr(offset));
     }
+}
+
+TEST(ByteBufferTest, AppendOverflowThrowsLengthError) {
+    zhongnan::ByteBuffer buf(16);
+    buf.append("a");
+    EXPECT_THROW(buf.append(nullptr, std::numeric_limits<std::size_t>::max()), std::length_error);
+    EXPECT_EQ(buf.readable(), "a");
 }
 
 }  // namespace
