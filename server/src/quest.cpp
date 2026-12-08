@@ -303,18 +303,19 @@ void save_request(sqlite3* database, std::int64_t player, const std::string& id,
     insert.write();
 }
 
-void save_chat(sqlite3* database, std::int64_t player, const std::string& id,
-               const Json& input, const Json& response) {
-    save_request(database, player, id, "chat", input, response);
+std::string life_memory_key(std::int64_t life, const std::string& npc) {
+    return "life:" + std::to_string(life) + ":" + npc;
+}
 
-    const auto npc = string_field(input, "npc");
+void save_dialogue(sqlite3* database, std::int64_t player, const std::string& id,
+                   const std::string& npc, const std::string& user, const std::string& assistant) {
     Statement insert(database,
         "INSERT INTO quest_memory(player, npc, request_id, user, assistant) VALUES (?, ?, ?, ?, ?)");
     insert.bind(1, player);
     insert.bind(2, npc);
     insert.bind(3, id);
-    insert.bind(4, string_field(input, "message"));
-    insert.bind(5, string_field(response, "reply"));
+    insert.bind(4, user);
+    insert.bind(5, assistant);
     insert.write();
 
     Statement prune(database,
@@ -325,6 +326,13 @@ void save_chat(sqlite3* database, std::int64_t player, const std::string& id,
     prune.bind(2, npc);
     prune.bind(3, memory_limit);
     prune.write();
+}
+
+void save_chat(sqlite3* database, std::int64_t player, const std::string& id,
+               const Json& input, const Json& response) {
+    save_request(database, player, id, "chat", input, response);
+    save_dialogue(database, player, id, string_field(input, "npc"),
+                  string_field(input, "message"), string_field(response, "reply"));
 }
 
 Json apply_action(sqlite3* database, std::int64_t id, Player& player,
@@ -520,7 +528,96 @@ bool dwelling(std::string_view scene) {
            std::find(home_rooms.begin(), home_rooms.end(), scene) != home_rooms.end();
 }
 
+struct TrailLink {
+    std::string_view from, to;
+    int exit, entrance;
+};
+
+constexpr TrailLink expansion_links[]{
+    {"jueqing_valley","heartbreak_cliff",6,0}, {"heartbreak_cliff","cliff_pool",5,0},
+    {"cliff_pool","hidden_vale",4,0}, {"xiangyang","eagle_forest",6,0},
+    {"eagle_forest","sword_tomb",6,0}, {"eagle_forest","eagle_stream",4,0},
+    {"xiangyang","city_wall",5,0}
+};
+
+std::optional<int> expansion_exit(std::string_view scene, std::string_view target) {
+    for (const auto& link : expansion_links) {
+        if (scene==link.from && target==link.to) return link.exit;
+        if (scene==link.to && target==link.from) return link.entrance;
+    }
+    return std::nullopt;
+}
+
+bool expansion_scene(std::string_view scene) {
+    return std::any_of(std::begin(expansion_links),std::end(expansion_links),
+        [&](const auto& link) { return scene==link.to; });
+}
+
+struct Siege {
+    std::int64_t started = -1;
+    int aid = 0, supply = 0, guard = 0;
+    std::string phase(std::int64_t time) const {
+        if (started<0) return "peace";
+        if (guard>=2 && aid+supply>=2) return "held";
+        return time-started>=120000 ? "retreat" : "attack";
+    }
+};
+
+Siege load_siege(sqlite3* db) {
+    Statement read(db,"SELECT started,aid,supply,guard FROM life_siege WHERE id=1");
+    read.row();
+    return {read.integer(0),static_cast<int>(read.integer(1)),static_cast<int>(read.integer(2)),static_cast<int>(read.integer(3))};
+}
+
+Json scene_residents(std::string_view scene, std::int64_t elapsed, int tomb_visitors, bool attack) {
+    Json residents = Json::array();
+    const auto add = [&](const char* id, std::string_view place, int tile, const char* work) {
+        if (scene==place) residents.push_back({{"id",id},{"tile",tile},{"activity",work}});
+    };
+    const auto time = elapsed%360000;
+    if (time>=240000) add("keeper","hidden_vale",4,"tend");
+    else if (time>=180000 || tomb_visitors>=3) add("keeper","tomb",5,"listen");
+    else add("keeper","tomb_room",3,"practice");
+    add("eagle",time%120000<45000 ? "eagle_forest" : "eagle_stream",3,"scout");
+    add("gongsun","jueqing_valley",time%120000<90000 ? 4 : 2,"tend");
+    add("guo",attack ? "city_wall" : "xiangyang",attack ? 3 : 2,attack ? "defend" : "practice");
+    add("huang",attack ? "city_wall" : "xiangyang",4,attack ? "direct" : "tend");
+    add("yelv","city_wall",2,attack ? "defend" : "scout");
+    return residents;
+}
+
+Json life_weapon_action(sqlite3* db, std::int64_t player, std::int64_t life,
+                        const std::string& scene, std::int64_t tile, const std::string& verb) {
+    const auto separator = verb.find(':',7);
+    if (separator==std::string::npos) return error("invalid_request");
+    const auto action = verb.substr(7,separator-7);
+    const auto weapon = verb.substr(separator+1);
+    Statement item(db,"SELECT name,scene,tile,owner,life FROM life_weapons WHERE id=?");
+    item.bind(1,weapon);
+    if (!item.row()) return error("weapon_missing");
+    const auto name = item.text(0);
+    if (action=="take") {
+        if (item.integer(3)!=0 || item.text(1)!=scene || item.integer(2)!=tile) return error("weapon_unavailable");
+        Statement take(db,"UPDATE life_weapons SET owner=?,life=? WHERE id=?");
+        take.bind(1,player); take.bind(2,life); take.bind(3,weapon); take.write();
+        return {{"ok",true},{"message","你拾起了"+name+"。"}};
+    }
+    if (item.integer(3)!=player || item.integer(4)!=life) return error("weapon_unavailable");
+    if (action=="drop") {
+        Statement drop(db,"UPDATE life_weapons SET owner=NULL,life=0,equipped=0,scene=?,tile=? WHERE id=?");
+        drop.bind(1,scene); drop.bind(2,tile); drop.bind(3,weapon); drop.write();
+        return {{"ok",true},{"message","你放下了"+name+"。"}};
+    }
+    if (action!="use") return error("invalid_request");
+    Statement equip(db,"UPDATE life_weapons SET equipped=(id=?) WHERE owner=? AND life=?");
+    equip.bind(1,weapon); equip.bind(2,player); equip.bind(3,life); equip.write();
+    const bool mastered = has_journey_event(db,player,"heavy_form",life);
+    const auto motion = weapon=="heavy" ? (mastered ? "你运劲收住了沉重的剑身。" : "剑势沉重，收势时险些失去平衡。") : "你试了试兵器的分量。";
+    return {{"ok",true},{"message","你握住"+name+"。"+motion}};
+}
+
 bool life_adjacent(const std::string& from, const std::string& to) {
+    if (expansion_scene(from) || expansion_scene(to)) return expansion_exit(from,to).has_value();
     if (!dwelling(from) && !dwelling(to)) return adjacent(from,to);
     if (from == to) return true;
     const auto connects = [&](std::string_view first,std::string_view second) {
@@ -532,6 +629,12 @@ bool life_adjacent(const std::string& from, const std::string& to) {
             return true;
     }
     return false;
+}
+
+std::string wall_guard_weapon(sqlite3* db, std::int64_t elapsed, const Siege& siege) {
+    if (siege.phase(elapsed)!="attack") return {};
+    Statement spear(db,"SELECT 1 FROM life_weapons WHERE id='wall_spear' AND owner IS NULL AND scene='city_wall' AND tile=2");
+    return spear.row() ? "wall_spear" : "";
 }
 
 }  // namespace
@@ -611,7 +714,18 @@ Quest::Quest(const char* path, std::optional<std::uint32_t> world_seed) {
                    "event TEXT NOT NULL,due INTEGER NOT NULL,PRIMARY KEY(player,life,event));"
                    "CREATE TABLE IF NOT EXISTS sun_event(id INTEGER PRIMARY KEY,outcome TEXT NOT NULL,deadline INTEGER NOT NULL,"
                    "rescuer INTEGER,rescuer_life INTEGER,rescuer_name TEXT,reporter TEXT);"
-                   "INSERT OR IGNORE INTO sun_event(id,outcome,deadline) VALUES(1,'unseen',0);");
+                   "INSERT OR IGNORE INTO sun_event(id,outcome,deadline) VALUES(1,'unseen',0);"
+                   "CREATE TABLE IF NOT EXISTS life_weapons(id TEXT PRIMARY KEY,name TEXT NOT NULL,scene TEXT NOT NULL,"
+                   "tile INTEGER NOT NULL,owner INTEGER,life INTEGER DEFAULT 0,equipped INTEGER DEFAULT 0);"
+                   "INSERT OR IGNORE INTO life_weapons(id,name,scene,tile) VALUES"
+                   "('wood','木剑','courtyard',2),('sword','铁剑','market',3),('sabre','单刀','market',3),"
+                   "('spear','长枪','xiangyang',1),('heavy','玄铁重剑','sword_tomb',4),"
+                   "('wall_spear','守城长枪','city_wall',2);"
+                   "CREATE INDEX IF NOT EXISTS life_weapon_floor ON life_weapons(scene,tile) WHERE owner IS NULL;"
+                   "CREATE INDEX IF NOT EXISTS life_weapon_owner ON life_weapons(owner,life) WHERE owner IS NOT NULL;"
+                   "CREATE TABLE IF NOT EXISTS life_siege(id INTEGER PRIMARY KEY,started INTEGER DEFAULT -1,"
+                   "aid INTEGER DEFAULT 0,supply INTEGER DEFAULT 0,guard INTEGER DEFAULT 0);"
+                   "INSERT OR IGNORE INTO life_siege(id) VALUES(1);");
     schema.commit();
 }
 
@@ -652,7 +766,10 @@ Json Quest::state(std::int64_t id) {
 
 Json Quest::memory(std::int64_t player, const std::string& npc) {
     if (!valid_npc(npc)) return Json::array();
+    return recent_dialogue(player, npc);
+}
 
+Json Quest::recent_dialogue(std::int64_t player, const std::string& npc) {
     Statement query(database_.get(),
         "SELECT user, assistant FROM ("
         "SELECT seq, user, assistant FROM quest_memory WHERE player = ? AND npc = ? ORDER BY seq DESC LIMIT ?"
@@ -664,6 +781,30 @@ Json Quest::memory(std::int64_t player, const std::string& npc) {
     Json turns = Json::array();
     while (query.row()) turns.push_back({{"user", query.text(0)}, {"assistant", query.text(1)}});
     return turns;
+}
+
+Json Quest::life_dialogue_context(std::int64_t player, std::int64_t life, const std::string& npc) {
+    Json result{{"history", recent_dialogue(player, life_memory_key(life, npc))}};
+    const auto resident = find_journey_npc(npc);
+    if (resident != journey_npcs.end() && !resident->witnessed_event.empty() &&
+        has_journey_event(database_.get(), player, std::string(resident->witnessed_event), life)) {
+        result["event"] = resident->witnessed_event;
+    }
+    return result;
+}
+
+Json Quest::finish_life_chat(std::int64_t player, const std::string& id, const Json& input,
+                            const std::string& npc, const Json& response, RequestControl* control) {
+    Transaction transaction(database_.get());
+    if (auto prior = replay(player, id, "life_chat", input)) return *prior;
+    if (!admit(control)) return error("request_timeout");
+    save_request(database_.get(), player, id, "life_chat", input, response);
+    if (!response.value("degraded", true)) {
+        save_dialogue(database_.get(), player, id, life_memory_key(input.at("life").get<std::int64_t>(), npc),
+                      string_field(input, "message"), string_field(response, "message"));
+    }
+    transaction.commit();
+    return response;
 }
 
 bool Quest::record_probe(const std::string& id, const std::string& reply, RequestControl* control) {
@@ -1047,13 +1188,61 @@ Json Quest::life(std::int64_t id, std::uint64_t connection, const std::string& r
                 rescue_memory="上次你也在墓前。老身现在已能提灯走动了，多谢惦记。";
         }
     }
-    if (verb=="trail" || verb=="courtyard" || verb=="market" || verb=="tomb" || verb=="tomb_room" || is_remote(verb) || dwelling(verb)) {
+    if (verb=="trail" || verb=="courtyard" || verb=="market" || verb=="tomb" || verb=="tomb_room" || is_remote(verb) || dwelling(verb) || expansion_scene(verb)) {
         if (!life_adjacent(scene,verb)) return error("use_mountain_trail");
+        const auto exit = expansion_exit(scene,verb);
+        if (exit && tile!=*exit) return error("move_closer");
+        const auto entrance = expansion_exit(verb,scene);
+        if (verb=="cliff_pool" && scene=="heartbreak_cliff") message="你落入崖底深潭，前方隐约可见水洞。";
+        if (verb=="hidden_vale") message="你穿过水洞，雾气之后是一座幽静的山谷。";
+        if (verb=="city_wall" && load_siege(db).started<0) {
+            Statement start(db,"UPDATE life_siege SET started=? WHERE id=1");
+            start.bind(1,elapsed); start.write();
+            message="城头战鼓大作。郭靖与黄蓉赶到城墙，蒙古军正向襄阳城推进。";
+        }
         if (scene != verb) stance.clear();
         scene=verb;
-        tile=2;
+        tile=entrance.value_or(2);
     } else if (verb=="left" || verb=="right") {
         tile=std::clamp<std::int64_t>(tile+(verb=="left" ? -1 : 1),0,6);
+    } else if (verb.rfind("weapon:",0)==0) {
+        if (verb=="weapon:take:wall_spear" && scene=="city_wall" &&
+            !wall_guard_weapon(db,elapsed,load_siege(db)).empty()) return error("weapon_unavailable");
+        const auto result = life_weapon_action(db,id,generation,scene,tile,verb);
+        if (!result.value("ok",false)) return result;
+        message=result.at("message");
+    } else if (verb=="watch_eagle" && scene=="eagle_forest" && tile==3) {
+        message=elapsed%120000<45000 ? "神雕振翅掠过山径，回头示意你去看前面的绝壁。" :
+            "树根边留着羽毛和雕爪印，脚印向着溪声传来的方向延伸。";
+    } else if (verb=="read_grave" && scene=="sword_tomb" && tile==4) {
+        message="峭壁石台上压着几块石板。石刻记着剑主人一生换过的兵器。";
+    } else if (verb=="study_heavy" && scene=="eagle_stream" && tile==3) {
+        Statement heavy(db,"SELECT 1 FROM life_weapons WHERE id='heavy' AND owner=? AND life=?");
+        heavy.bind(1,id); heavy.bind(2,generation);
+        if (!heavy.row()) return error("weapon_missing");
+        if (!record_journey_event(db,id,"heavy_form",generation)) return error("already_learned");
+        message="你借水势练习收剑，领会了重剑的基本运劲。";
+    } else if (verb=="study_jade" && ((scene=="hidden_vale" && tile==4) || (scene=="tomb_room" && tile==4))) {
+        if (!record_journey_event(db,id,"jade_manual",generation)) return error("already_learned");
+        message="你研读了《玉女心经》的行步一篇，记下转身与收势的次序。";
+    } else if (verb.rfind("siege:",0)==0 && scene=="city_wall") {
+        const auto siege = load_siege(db);
+        if (siege.phase(elapsed)!="attack") return error("siege_closed");
+        if ((verb=="siege:aid" && tile!=3) || (verb=="siege:supply" && tile!=4) ||
+            (verb=="siege:guard" && tile!=2 && tile!=5)) return error("move_closer");
+        const auto key = verb=="siege:guard" ? verb+std::to_string(tile) : verb;
+        if (verb!="siege:aid" && verb!="siege:supply" && verb!="siege:guard") return error("life_action_unavailable");
+        if (!record_journey_event(db,id,key,generation)) return error("already_helped");
+        if (verb=="siege:aid") {
+            execute(db,"UPDATE life_siege SET aid=aid+1 WHERE id=1");
+            message="你把受伤守军送到内侧，郭靖腾出手来指挥增援。";
+        } else if (verb=="siege:supply") {
+            execute(db,"UPDATE life_siege SET supply=supply+1 WHERE id=1");
+            message="你将物资送到黄蓉手中，城墙上的守军得以继续坚守。";
+        } else {
+            execute(db,"UPDATE life_siege SET guard=guard+1 WHERE id=1");
+            message="你和守军逼退攀上城墙的敌人，稳住了一处城段。";
+        }
     } else if (verb=="pick" && scene=="trail" && elapsed>=ripe) {
         ++herbs;
         ripe=elapsed+30000;
@@ -1134,9 +1323,20 @@ Json Quest::life(std::int64_t id, std::uint64_t connection, const std::string& r
         hp=2;
         message="运息渐平，体力恢复。";
     } else if (verb.rfind("journey:",0)==0) {
+        const auto event = verb.substr(8);
         Growth journey;
         journey.scene=scene;
-        auto result=journey_action(db,id,journey,verb.substr(8),generation);
+        if ((scene=="xiangyang" || scene=="city_wall") &&
+            (event=="take_medicine" || event=="deliver_medicine")) {
+            const bool defending = load_siege(db).phase(elapsed)=="attack";
+            if (scene=="xiangyang" && defending) return error("npc_unavailable");
+            if (scene=="city_wall") {
+                if (!defending) return error("npc_unavailable");
+                if (tile!=(event=="take_medicine" ? 3 : 4)) return error("move_closer");
+                journey.scene="xiangyang";
+            }
+        }
+        auto result=journey_action(db,id,journey,event,generation);
         if (!result.value("ok",false)) return result;
         message=result.at("event_reply");
         if (result.value("completed",false)) coins+=5;
@@ -1145,7 +1345,7 @@ Json Quest::life(std::int64_t id, std::uint64_t connection, const std::string& r
                 generation==1 ? "杨过，今日准备往哪里去？" : "小友，今日可有见闻？";
     } else if (verb=="learn" && scene=="courtyard" && (generation==1 || lived>=9*60000)) {
         sword=1; message="师父点拨，你学会一式重阳剑法。";
-    } else if ((verb=="spar" || verb=="duck" || verb=="parry" || verb=="counter") && scene=="courtyard") {
+    } else if ((verb=="spar" || verb=="duck" || verb=="parry" || verb=="counter" || verb=="jade_step") && scene=="courtyard") {
         if (std::abs(tile-3)>1) return error("move_closer");
         if (verb=="spar") {
             if (!stance.empty()) return error("spar_in_progress");
@@ -1159,13 +1359,15 @@ Json Quest::life(std::int64_t id, std::uint64_t connection, const std::string& r
         } else {
             if (stance.empty()) return error("spar_required");
             if (verb=="counter" && !sword) return error("skill_required");
+            if (verb=="jade_step" && !has_journey_event(db,id,"jade_manual",generation)) return error("skill_required");
             won = (stance=="high" && (verb=="duck" || verb=="counter")) || (stance=="low" && verb=="parry") ||
-                  (verb=="counter" && has_journey_event(db,id,"mentor_completed",generation));
+                  (verb=="counter" && has_journey_event(db,id,"mentor_completed",generation)) || verb=="jade_step";
             const bool late=elapsed>=appointment("spar").value_or(elapsed+1);
             if (late) won=false;
             stance.clear();
             message = late ? "出手晚了，师兄已经收剑。可再切磋一场。" :
-                won ? (verb=="counter" ? "你借来势回锋，师兄收剑认输。" : "你接住来招，师兄收剑认输。") :
+               won ? (verb=="counter" ? "你借来势回锋，师兄收剑认输。" :
+                      verb=="jade_step" ? "你以古墓行步绕开剑锋，师兄收剑停手。" : "你接住来招，师兄收剑认输。") :
                 "这一式应对错了。师兄点到即止，示意你看清起手再试。";
         }
     } else if (verb=="watch" && scene=="courtyard") {
@@ -1173,6 +1375,8 @@ Json Quest::life(std::int64_t id, std::uint64_t connection, const std::string& r
         message=memory ? "这句口诀竟有些熟悉。你问起收势，师兄重新演示了一遍。" : "你看师兄慢慢演完一式。";
     } else if (verb=="risk" && scene=="trail") {
         if (--hp==0) {
+            Statement drop(db,"UPDATE life_weapons SET scene=?,tile=?,owner=NULL,life=0,equipped=0 WHERE owner=? AND life=?");
+            drop.bind(1,scene); drop.bind(2,tile); drop.bind(3,id); drop.bind(4,generation); drop.write();
             ++generation; fragment=sword; sword=0; hp=2; lived=0; herbs=0; coins=0; helped=0;
             execute(db,"UPDATE life_random SET value=(1664525*value+1013904223)%4294967296 WHERE id=1");
             Statement roll(db,"SELECT value FROM life_random WHERE id=1");
@@ -1218,16 +1422,49 @@ Json Quest::life(std::int64_t id, std::uint64_t connection, const std::string& r
     for (std::size_t i=0;i<count;++i) {
         const auto peer = nearby[i].second;
         const auto& presence = life_presence_.at(peer);
-        peers.push_back({{"id",peer},{"name",presence.name},{"tile",presence.tile}});
+        peers.push_back({{"id",peer},{"name",presence.name},{"tile",presence.tile},{"weapon",presence.weapon}});
     }
     Json result={{"ok",true},{"life",generation},{"age",(generation==1?15:7)+lived/60000},
                  {"year",elapsed/60000},{"scene",scene},{"herbs",herbs},{"coins",coins},{"hp",hp},
                  {"sword",sword},{"family",family},{"ripe",elapsed>=ripe},{"memory",memory},{"stance",stance},{"won",won},
                  {"peers",peers},{"message",message},{"helped",helped},{"tile",tile},{"revision",revision}};
+    std::string guard_weapon;
+    if (scene=="courtyard") result["jade_step"]=has_journey_event(db,id,"jade_manual",generation);
+    if (expansion_scene(scene) || scene=="tomb" || scene=="tomb_room" || scene=="jueqing_valley" || scene=="xiangyang") {
+        const auto siege = (scene=="city_wall" || scene=="xiangyang") ? load_siege(db) : Siege{};
+        const auto phase = siege.phase(elapsed);
+        const auto visitors = scene=="tomb" || scene=="tomb_room" ? std::count_if(life_presence_.begin(),life_presence_.end(),
+            [&](const auto& entry) {
+                const auto& presence=entry.second;
+                return entry.first!=id && presence.scene=="tomb_room" && (!presence.closed || !presence.closed->load());
+            }) : 0;
+        result["residents"] = scene_residents(scene,elapsed,static_cast<int>(visitors)+(scene=="tomb_room" ? 1 : 0),phase=="attack");
+        if (scene=="city_wall") {
+            guard_weapon=wall_guard_weapon(db,elapsed,siege);
+            for (auto& resident : result["residents"])
+                if (resident.at("id")=="yelv") resident["weapon"]=guard_weapon;
+        }
+        if (scene=="hidden_vale") result["vale_clue"]="水洞后的玉蜂绕着石屋飞舞。";
+        if (scene=="city_wall" || scene=="xiangyang")
+            result["siege"]={{"phase",phase},{"seconds",phase=="attack" ? (siege.started+120000-elapsed+999)/1000 : 0},
+                {"aid",siege.aid},{"supply",siege.supply},{"guard",siege.guard}};
+    }
+    result["weapons"]=Json::array();
+    std::string equipped_weapon;
+    Statement weapons(db,"SELECT id,name,owner,equipped FROM life_weapons "
+                         "WHERE (owner IS NULL AND scene=? AND tile=?) OR (owner=? AND life=?) ORDER BY id");
+    weapons.bind(1,scene); weapons.bind(2,tile); weapons.bind(3,id); weapons.bind(4,generation);
+    while (weapons.row()) {
+        if (weapons.text(0)==guard_weapon) continue;
+        if (weapons.integer(3)!=0) equipped_weapon=weapons.text(0);
+        result["weapons"].push_back({{"id",weapons.text(0)},{"name",weapons.text(1)},
+                                     {"carried",weapons.integer(2)!=0},{"equipped",weapons.integer(3)!=0}});
+    }
     if (verb=="look" && scene=="market") result["sold_herbs"] = has_journey_event(db,id,"herbs_sold",generation);
     if (scene=="tomb") {
         result["rescue"]=rescue;
         result["rescue_seconds"]=std::max<std::int64_t>(0,(deadline-elapsed+999)/1000);
+        if (rescue=="saved") result["sun_greeting"]=rescue_memory;
     }
     if (scene=="tomb" || scene=="market") {
         result["sun_knowledge"]=has_journey_event(db,id,"sun_witness",generation) ? "outcome" :
@@ -1254,7 +1491,7 @@ Json Quest::life(std::int64_t id, std::uint64_t connection, const std::string& r
     tx.commit();
     world_seen_=now;
     for (auto player : departed) life_presence_.erase(player);
-    life_presence_.insert_or_assign(id,Presence{connection,now,std::move(closed),scene,tile,actor.text(12),generation});
+    life_presence_.insert_or_assign(id,Presence{connection,now,std::move(closed),scene,tile,actor.text(12),generation,std::move(equipped_weapon)});
     result["world_step_us"] = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-started).count();
     return result;
 }

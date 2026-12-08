@@ -107,6 +107,12 @@ def run(binary, godot):
             time.sleep(1.2)
             observed = winner.send("life_chat",message="记得我吗？",life=2)
             assert observed["ok"] and not observed["degraded"] and "孩童" in observed["message"], observed
+            original = winner.send("life_chat","practice-talk",message="我什么时候能练剑？",life=2)
+            assert original["ok"] and "口诀" in original["message"], original
+            assert winner.send("life_chat","practice-talk",message="我什么时候能练剑？",life=2) == original
+            assert winner.send("life_chat","practice-talk",message="改口",life=2)["error"]=="id_conflict"
+            assert "什么时候能练剑" in winner.send("life_chat",message="刚才问的什么？",life=2)["message"]
+            assert "什么时候能练剑" not in winner.send("life_chat",message="刚才问的什么？",life=2,npc="senior")["message"]
             write_frame(winner.socket,{"id":"delayed","op":"life_chat","message":"还记得吗？","life":2})
             time.sleep(0.1)
             write_frame(winner.socket,{"id":"move","op":"life","verb":"trail","life":2})
@@ -157,14 +163,19 @@ def run(binary, godot):
                 harvests = []
                 for number, (process, log) in enumerate(clients):
                     try:
-                        assert process.wait(timeout=90) == 0
+                        exit_code = process.wait(timeout=90)
                     except subprocess.TimeoutExpired:
                         process.kill()
                         raise RuntimeError(log.read_text(encoding="utf-8") if log.exists() else "No client log") from None
                     output = log.read_text(encoding="utf-8")
+                    assert exit_code == 0, output
                     assert "PASS: peer" in output and "SCRIPT ERROR" not in output, output
                     if number == 0:
+                        assert "PASS: E opens disciple dialogue without closing it or exiting the game" in output, output
                         assert "PASS: four journey routes and resident actors" in output, output
+                        assert "PASS: cliff, water cave, sword tomb and Xiangyang actions through the client" in output, output
+                        assert "PASS: NPC reaction, typed question and remembered follow-up" in output, output
+                        assert "PASS: conversation action starts the porter errand" in output, output
                         assert "PASS: readable dialogue overlay and market-to-home keyboard route" in output, output
                     harvests.append(next(line.split("herbs=")[1] for line in output.splitlines() if line.startswith("PASS: peer")))
                 assert sorted(harvests) == ["0", "1"], harvests
@@ -176,7 +187,10 @@ def run(binary, godot):
             assert returned.act("home_yard_1")["ok"] and returned.act("village_lane")["ok"]
             assert returned.act("home_yard_2")["ok"] and returned.act("home_room_2")["ok"]
             assert len(returned.act("look")["peers"]) == 1
-        with running([binary,str(port),str(agent_port),db]) as service:
+        with ExitStack() as restart:
+            restarted_mock = restart.enter_context(running([sys.executable,"-B",ROOT/"agent/rpc_server.py",
+                "--port","0"],env=os.environ | {"PYTHONPATH":str(binary.parent / "rpc-python")}))
+            service = restart.enter_context(running([binary,str(port),str(read_agent_port(restarted_mock)),db]))
             wait_for_game(service,port)
             returned = Player(port,token)
             try:
@@ -187,12 +201,14 @@ def run(binary, godot):
                 assert returned.act("market")["ok"] and returned.act("trail")["ok"]
                 assert returned.act("courtyard")["ok"]
                 assert not returned.act("watch")["memory"]
+                assert "什么时候能练剑" in returned.send("life_chat",message="还记得上次问了什么？",life=2)["message"]
             finally:
                 returned.close()
     print("PASS: concurrent harvest, replay, trade, two lives, fragment, offline age, RPC fallback and restart")
 
 
 def check_daily_world(binary, expire):
+    (ROOT / "build/life").mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "build/life") as tmp, ExitStack() as stack:
         db = Path(tmp) / "world.sqlite3"
         port = choose_port()
@@ -205,6 +221,17 @@ def check_daily_world(binary, expire):
         player, peer = Player(port), Player(port)
         stack.callback(player.close)
         stack.callback(peer.close)
+        assert player.send("life_chat",life=1,npc="instructor",message="你好。")["error"] == "move_closer"
+        greeting = player.send("life_chat",life=1,npc="senior",message="你好。")
+        assert greeting["ok"] and "起手" in greeting["message"], greeting
+        shared = player.send("life_chat",life=1,npc="senior",message="我在山下见过一个蓝布包。")
+        assert shared["ok"] and not shared["degraded"], shared
+        private = peer.send("life_chat",life=1,npc="senior",message="还记得刚才说什么？")
+        assert private["ok"] and "蓝布包" not in private["message"], private
+        assert player.act("right")["ok"] and player.act("right")["ok"]
+        untrained = player.send("life_chat",life=1,npc="disciple",message="你好。")
+        assert untrained["ok"] and "练武场" in untrained["message"] and "已学会" not in untrained["message"], untrained
+        assert player.act("left")["ok"] and player.act("left")["ok"]
 
         def advance(milliseconds):
             with closing(sqlite3.connect(db, timeout=3)) as connection:
@@ -225,6 +252,9 @@ def check_daily_world(binary, expire):
         assert player.act("look")["journal"]["event"] == "buyer"
         advance(61000)
         assert player.act("mentor")["sword"]
+        assert player.act("right")["ok"] and player.act("right")["ok"]
+        trained = player.send("life_chat",life=1,npc="disciple",message="你好。")
+        assert trained["ok"] and "已学会一式重阳剑法" in trained["message"], trained
         assert player.act("spar")["ok"]
         assert player.act("counter")["won"]
         assert player.act("spar")["ok"]
@@ -275,6 +305,8 @@ def check_daily_world(binary, expire):
         assert finder.act("report_sun")["error"] == "witness_required"
         assert near.act("look")["sun_knowledge"] == "outcome"
         assert far.act("look")["sun_knowledge"] == "none"
+        sun = rescuer.send("life_chat",message="婆婆的伤好些了吗？",life=1,npc="sun")
+        assert sun["ok"] and "劳你惦记" in sun["message"], sun
         assert witness.act("trail")["ok"] and witness.act("market")["ok"]
         assert witness.act("report_sun")["ok"] and "获救" in witness.act("look")["sun_report"]
         assert rescuer.act("trail")["ok"] and rescuer.act("market")["ok"]
@@ -289,6 +321,8 @@ def check_daily_world(binary, expire):
             assert rescuer.act(scene)["ok"]
         assert rescuer.act("right")["ok"] and rescuer.act("right")["ok"]
         assert "初见" in rescuer.act("greet_sun")["message"]
+        later = rescuer.send("life_chat",message="还记得上次问了什么？",life=rescuer.life,npc="sun")
+        assert "初见" in later["message"] and "伤好些" not in later["message"], later
         token = rescuer.token
         for resident in (player,peer,speaker):
             resident.close()
@@ -303,11 +337,93 @@ def check_daily_world(binary, expire):
         assert snapshot["life"] == born["life"] and snapshot["rescue"] == "saved"
 
 
+def check_expansion(binary):
+    with tempfile.TemporaryDirectory(dir=ROOT / "build/life") as tmp, ExitStack() as stack:
+        db = Path(tmp) / "world.sqlite3"
+        port = choose_port()
+        env = os.environ | {"PYTHONPATH": str(binary.parent / "rpc-python")}
+        mock = stack.enter_context(running([sys.executable, "-B", ROOT / "agent/rpc_server.py", "--port", "0"], env=env))
+        game = stack.enter_context(running([binary, str(port), str(read_agent_port(mock)), db, "42"], env=env))
+        wait_for_game(game, port)
+        first, second = Player(port), Player(port)
+        for player in (first, second):
+            stack.callback(player.close)
+
+        def walk(player, target):
+            tile = player.act("look")["tile"]
+            for _ in range(abs(target - tile)):
+                assert player.act("right" if tile < target else "left")["ok"]
+
+        def route(player, steps):
+            for destination, tile in steps:
+                if tile is not None:
+                    walk(player, tile)
+                answer = player.act(destination)
+                assert answer.get("scene") == destination, answer
+
+        route(first, [("trail", None), ("market", None), ("jueqing_valley", None)])
+        assert not first.act("sword_tomb")["ok"]
+        assert first.act("heartbreak_cliff")["error"] == "move_closer"
+        route(first, [("heartbreak_cliff", 6), ("cliff_pool", 5), ("hidden_vale", 4)])
+        with closing(sqlite3.connect(db)) as conn:
+            conn.execute("UPDATE life_world SET elapsed=245000")
+            conn.commit()
+        assert "keeper" in {npc["id"] for npc in first.act("look")["residents"]}
+        walk(first, 4)
+        assert first.act("study_jade")["ok"]
+        route(first, [("cliff_pool", 0), ("heartbreak_cliff", 0), ("jueqing_valley", 0), ("market", None)])
+        route(second, [("trail", None), ("market", None)])
+        for player in (first, second):
+            route(player, [("xiangyang", None), ("eagle_forest", 6), ("sword_tomb", 6)])
+            walk(player, 4)
+        with ThreadPoolExecutor(2) as pool:
+            answers = list(pool.map(lambda player: player.act("weapon:take:heavy"), (first, second)))
+        assert sum(answer["ok"] for answer in answers) == 1, answers
+        winner = first if answers[0]["ok"] else second
+        loser = second if winner is first else first
+        assert winner.act("weapon:use:heavy")["ok"]
+        assert loser.act("look")["peers"][0]["weapon"] == "heavy"
+        assert winner.act("weapon:drop:heavy")["ok"]
+        assert not loser.act("look")["peers"][0].get("weapon")
+        assert loser.act("weapon:take:heavy")["ok"]
+        route(loser, [("eagle_forest", 0), ("eagle_stream", 4)])
+        walk(loser, 3)
+        assert loser.act("study_heavy")["ok"]
+        route(winner, [("eagle_forest", 0), ("xiangyang", 0), ("city_wall", 5)])
+        guards = {npc["id"]: npc for npc in winner.act("look")["residents"]}
+        assert {"guo", "huang", "yelv"} <= guards.keys()
+        assert guards["yelv"]["weapon"] == "wall_spear"
+        route(winner, [("xiangyang", 0)])
+        walk(winner, 2)
+        assert winner.act("journey:take_medicine")["error"] == "npc_unavailable"
+        route(winner, [("city_wall", 5)])
+        walk(winner, 3)
+        assert winner.act("journey:take_medicine")["ok"]
+        assert winner.act("siege:aid")["ok"]
+        assert not winner.act("siege:aid")["ok"]
+        route(loser, [("eagle_forest", 0), ("xiangyang", 0), ("city_wall", 5)])
+        assert loser.act("look")["siege"]["aid"] == 1
+        walk(loser, 2)
+        assert loser.act("siege:guard")["ok"]
+        walk(loser, 5)
+        assert loser.act("siege:guard")["ok"]
+        walk(loser, 4)
+        assert loser.act("siege:supply")["siege"]["phase"] == "held"
+        assert winner.act("look")["siege"]["phase"] == "held"
+        walk(loser, 2)
+        assert loser.act("weapon:take:wall_spear")["ok"]
+    print("PASS: expansion routes, shared weapon ownership, training and siege")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("server", type=Path)
     parser.add_argument("--godot", type=Path)
+    parser.add_argument("--expansion-only", action="store_true")
     args = parser.parse_args()
+    if args.expansion_only:
+        check_expansion(args.server.resolve())
+        sys.exit()
     run(args.server.resolve(), args.godot.resolve() if args.godot else None)
     for expire in (False,True):
         check_daily_world(args.server.resolve(),expire)

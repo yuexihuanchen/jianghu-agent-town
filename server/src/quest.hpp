@@ -38,12 +38,16 @@ private:
         std::int64_t tile;
         std::string name;
         std::int64_t life;
+        std::string weapon;
     };
     std::map<std::int64_t, Presence> life_presence_;
     std::int64_t world_seen_ = 0;
 public:
     Json dialogue_context(std::int64_t player, const std::string& npc);
     Json memory(std::int64_t player, const std::string& npc);
+    Json life_dialogue_context(std::int64_t player, std::int64_t life, const std::string& npc);
+    Json finish_life_chat(std::int64_t player, const std::string& id, const Json& input,
+                         const std::string& npc, const Json& response, RequestControl* control);
     bool record_probe(const std::string& id, const std::string& reply, RequestControl* control = nullptr);
 
     std::optional<Json> replay(std::int64_t player, const std::string& id, const std::string& op,
@@ -58,6 +62,7 @@ public:
                      const Json& response, RequestControl* control = nullptr);
 
 private:
+    Json recent_dialogue(std::int64_t player, const std::string& key);
     bool is_meditating(std::int64_t player, std::uint64_t connection) const;
     Json refresh_replayed_growth(Json response, std::int64_t player, std::uint64_t connection);
     using Clock = std::chrono::steady_clock;

@@ -3,6 +3,8 @@ extends CanvasLayer
 const Actor := preload("res://courtyard_actor.gd")
 # name, identity, introduction, arts, manuals, strength tier
 const PEOPLE := {
+	"eagle": ["神雕","山中 · 异禽","熟悉深林、山洞和溪谷。常以啼叫、振翅和领路示意。","","","未显露"],
+	"yelv": ["耶律齐","襄阳 · 守城","负责接应城头守军。攻势来时会转去守卫险要城段。","全真武学","", "高手"],
 	"sun": ["孙婆婆","古墓 · 老人","照拂古墓里的人，也愿意护着独自上山的孩子。","","","未显露"],
 	"instructor": ["赵志敬","全真教道士","主持重阳宫晨课，重门规，要求少年杨过先背口诀。","全真剑法、全真内功","", "高手"],
 	"senior": ["清和师兄","全真教弟子","常在庭院拆招，肯让留心观察的师弟跟着练剑。","全真剑法","", "熟练"],
@@ -111,12 +113,7 @@ func add_row(parent: Control, heading: String, value: Label, top: float) -> void
 
 
 func show_person(role: String, profile: Array) -> void:
-	var texture := AtlasTexture.new()
-	texture.atlas = Actor.PORTRAITS
-	texture.region = Rect2(Vector2(Actor.ROLES.get(role,Actor.ROLES["visitor"])) * Actor.CELL,
-		Vector2(Actor.CELL, Actor.CELL))
-	texture.filter_clip = true
-	portrait.texture = texture
+	portrait.texture = Actor.portrait_for(role)
 	card_name.text = str(profile[0])
 	identity.text = str(profile[1])
 	introduction.text = str(profile[2])

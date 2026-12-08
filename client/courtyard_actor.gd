@@ -2,7 +2,12 @@ extends CharacterBody2D
 ## Character feet are the origin. The atlas has a transparent 80 px cell per role.
 
 const PORTRAITS := preload("res://art/jianghu-people.png")
+const EXPANSION_PORTRAITS := preload("res://art/expansion-people.png")
 const CELL := 80
+const EXPANSION_REGIONS := {
+	"eagle": Rect2(187, 88, 631, 763),
+	"yelv": Rect2(1136, 55, 325, 798),
+}
 const ROLES := {
 	"player": Vector2i(0,0), "longnu": Vector2i(1,0), "instructor": Vector2i(2,0), "child": Vector2i(3,0),
 	"hong": Vector2i(0,1), "ouyang": Vector2i(1,1), "guo": Vector2i(2,1), "huang": Vector2i(3,1),
@@ -13,8 +18,10 @@ const ROLES := {
 	"sun": Vector2i(2,3),
 }
 static var hit_image: Image
+static var expansion_hit_image: Image
 
 var wooden_sword := false
+var held_weapon := ""
 var role := "player"
 var facing := Vector2.DOWN
 var moving := false
@@ -31,14 +38,39 @@ func _ready() -> void:
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 
 
+static func portrait_for(person: String) -> AtlasTexture:
+	var portrait := AtlasTexture.new()
+	portrait.atlas = EXPANSION_PORTRAITS if EXPANSION_REGIONS.has(person) else PORTRAITS
+	portrait.region = portrait_region(person)
+	portrait.filter_clip = true
+	return portrait
+
+
+static func portrait_region(person: String) -> Rect2:
+	if EXPANSION_REGIONS.has(person): return EXPANSION_REGIONS[person]
+	return Rect2(Vector2(ROLES.get(person,ROLES["visitor"])) * CELL,Vector2(CELL,CELL))
+
+
+func sprite_bounds() -> Rect2:
+	if not EXPANSION_REGIONS.has(role): return Rect2(-CELL / 2.0,-CELL + 2,CELL,CELL)
+	var source := portrait_region(role)
+	var height := 91.0 if role=="eagle" else 72.0
+	var width := roundf(height*source.size.x/source.size.y)
+	return Rect2(-width/2.0,-height,width,height)
+
+
 func portrait_contains(world_point: Vector2) -> bool:
 	var point := (world_point - position) / visual_scale
 	if facing.x < -0.2: point.x *= -1
-	var pixel := Vector2i(floori(point.x + CELL / 2.0),floori(point.y + CELL - 2))
-	if not Rect2i(0,0,CELL,CELL).has_point(pixel): return false
+	var bounds := sprite_bounds()
+	if not bounds.has_point(point): return false
+	var source := portrait_region(role)
+	var pixel := Vector2i(source.position+(point-bounds.position)/bounds.size*source.size)
+	if EXPANSION_REGIONS.has(role):
+		if expansion_hit_image == null: expansion_hit_image = EXPANSION_PORTRAITS.get_image()
+		return expansion_hit_image.get_pixelv(pixel).a > 0.1
 	if hit_image == null: hit_image = PORTRAITS.get_image()
-	var atlas_position: Vector2i = ROLES.get(role,ROLES["visitor"]) * CELL
-	return hit_image.get_pixelv(atlas_position + pixel).a > 0.1
+	return hit_image.get_pixelv(pixel).a > 0.1
 
 
 func _process(delta: float) -> void:
@@ -74,11 +106,20 @@ func _draw() -> void:
 			shift.x -= side * 4
 		"meditate":
 			shift.y += 5
+		"talk":
+			shift.y -= roundf(maxf(0.0,sin(pose_clock*12.0))*2.0) if pose_clock<1.0 else 0.0
+			tilt = side*0.035
+		"acknowledge":
+			tilt = side * 0.14 * sin(clampf(pose_clock,0.0,1.0)*PI)
+		"practice":
+			var beat := fmod(pose_clock,5.0)
+			if beat>4.0:
+				tilt = side * sin((beat-4.0)*TAU)*0.12
+				shift.x += tilt*28.0
 	draw_set_transform(shift * visual_scale, tilt, Vector2(side, 1) * visual_scale)
-	var atlas_position := Vector2(ROLES.get(role,ROLES["visitor"])) * CELL
 	var tint := Color("#ffd5c9") if action == "hit" else Color.WHITE
-	draw_texture_rect_region(PORTRAITS, Rect2(-CELL / 2.0, -CELL + 2, CELL, CELL),
-		Rect2(atlas_position, Vector2(CELL,CELL)), tint)
+	var atlas := EXPANSION_PORTRAITS if EXPANSION_REGIONS.has(role) else PORTRAITS
+	draw_texture_rect_region(atlas,sprite_bounds(),portrait_region(role),tint)
 	draw_set_transform(Vector2.ZERO, 0, Vector2.ONE * visual_scale)
 	draw_action(side)
 
@@ -89,6 +130,12 @@ func draw_action(side: float) -> void:
 		var tip := hand + (facing.normalized() * 32 if action.ends_with("strike") else Vector2(side * 13, -21))
 		draw_line(hand, tip, Color("#3a2921"), 5, true)
 		draw_line(hand, tip, Color("#c89059"), 2.5, true)
+	if not held_weapon.is_empty():
+		var tip := hand+Vector2(side*18,-38 if held_weapon.ends_with("spear") else -26)
+		var metal := Color("#baa07b") if held_weapon=="wood" else Color("#d2d7d0")
+		if held_weapon=="heavy": metal = Color("#747e89")
+		draw_line(hand,tip,Color("#282823"),7 if held_weapon=="heavy" else 4)
+		draw_line(hand,tip,metal,4 if held_weapon=="heavy" else 2)
 	if action.ends_with("strike"):
 		var color := Color("#9cdad3") if action == "jade_strike" else Color("#edd39b")
 		var direction := facing.angle()
@@ -103,3 +150,10 @@ func draw_action(side: float) -> void:
 			20, Color("#d1cba5"), 2, true)
 	elif action == "meditate":
 		draw_arc(Vector2(0,-4), 24, pose_clock, pose_clock + 4, 24, Color("#d6e7a9b0"), 2, true)
+	elif action == "listen" or action == "talk":
+		var bubble := Vector2(0,-87)
+		draw_rect(Rect2(bubble-Vector2(14,8),Vector2(28,16)),Color("#182320"))
+		draw_rect(Rect2(bubble-Vector2(14,8),Vector2(28,16)),Color("#bb9d69"),false,1.0)
+		for dot in 3:
+			var active := action == "talk" or dot == int(pose_clock*4.0)%3
+			draw_circle(bubble+Vector2((dot-1)*6,0),1.7,Color("#f5ddb1") if active else Color("#6e6557"))

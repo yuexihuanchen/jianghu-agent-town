@@ -276,52 +276,122 @@ private:
             reactor_.finish(*request, error("invalid_request"));
             return;
         }
+        struct Resident {
+            const char* scene;
+            int tile;
+            const char* greeting;
+        };
+        static const std::map<std::string, Resident> residents{
+            {"instructor",{"courtyard",0,"站稳了。你有何事？"}},
+            {"senior",{"courtyard",2,"且看我的脚下。方才那步，你可看清了？"}},
+            {"disciple",{"courtyard",4,"到边上说。场中央还要留给过招的人。"}},
+            {"keeper",{"tomb_room",3,"坐下说。石室里听得见。"}},
+            {"sun",{"tomb",4,"慢一点，这条山路不好走。"}},
+            {"merchant",{"market",3,"我正理着账。是买药，还是有话要说？"}},
+            {"porter",{"market",2,"让我放下担子。你说。"}},
+            {"tea_keeper",{"market",3,"檐下有空位，来歇歇脚。"}},
+            {"wheel_master",{"market",3,"年轻人，你为何在此停步？"}},
+            {"hong",{"huashan",2,"风大，往背风处站。"}},
+            {"ouyang",{"huashan",4,"站住，你看清方才那一式了吗？"}},
+            {"valley_guest",{"jueqing_valley",2,"别碰路边的花，有刺。"}},
+            {"guzhu",{"jueqing_valley",3,"客人来访，可曾问过庄门？"}},
+            {"gongsun",{"jueqing_valley",4,"若要问路，我知道哪边能绕过去。"}},
+            {"guo",{"xiangyang",2,"城门来往的人多，到这边说。"}},
+            {"huang",{"xiangyang",4,"且等我把医棚这笔账记下。你有何事？"}},
+            {"boatman",{"peach_island",2,"站稳。听见潮声了吗？"}},
+            {"yaoshi",{"peach_island",4,"你是从哪条路进来的？"}},
+            {"yelv",{"city_wall",2,"城上风紧。你若愿相助，跟紧守军。"}}
+        };
+        const auto movable = [](const std::string& name) {
+            return name=="keeper" || name=="guo" || name=="huang" || name=="gongsun" || name=="yelv";
+        };
+        const auto find_resident = [](const Json& state, const std::string& name) {
+            for (const auto& resident : state.value("residents",Json::array()))
+                if (resident.value("id","")==name) return resident;
+            return Json{};
+        };
         auto snapshot = [this, request] {
             return quest_.life(*request->player, request->connection, request->id,
                                Json{{"verb","look"},{"life",request->input["life"]}}, nullptr,request->closed_ms);
         };
-        enqueue(db_, request, snapshot, [this, request, message, snapshot,npc](std::optional<Json> before, const char* failure) {
-            if (!before || !before->value("ok",false) || before->at("life") != request->input["life"]) {
-                reactor_.finish(*request, error(before ? "stale_life" : failure));
-                return;
-            }
-            AgentTurn turn;
-            turn.request_id=request->id;
-            const auto scene=before->at("scene");
-            const auto scene_name=scene.get<std::string>();
-            static const std::map<std::string,std::vector<std::string>> residents{
-                {"courtyard",{"instructor"}}, {"tomb_room",{"keeper"}},
-                {"market",{"merchant","porter","tea_keeper","wheel_master"}}, {"huashan",{"hong","ouyang"}},
-                {"jueqing_valley",{"gongsun","guzhu","valley_guest"}},
-                {"xiangyang",{"guo","huang"}}, {"peach_island",{"boatman","yaoshi"}}
+        enqueue(db_, request, [this, request, snapshot, npc, movable, find_resident] {
+            const auto player = *request->player;
+            if (const auto prior = quest_.replay(player, request->id, "life_chat", request->input))
+                return Json{{"previous", *prior}};
+            auto before = snapshot();
+            const auto life = request->input["life"].get<std::int64_t>();
+            if (!before.value("ok",false) || before.at("life")!=life) return error("stale_life");
+            const auto scene = before.value("scene", "");
+            static const std::map<std::string,std::string> defaults{
+                {"courtyard","instructor"},{"tomb_room","keeper"},{"market","merchant"},{"huashan","hong"},
+                {"jueqing_valley","gongsun"},{"xiangyang","guo"},{"peach_island","boatman"}
             };
-            const auto resident=residents.find(scene_name);
-            if (resident==residents.end() || (npc && std::find(resident->second.begin(),resident->second.end(),*npc)==resident->second.end())) {
-                reactor_.finish(*request, error("life_action_unavailable"));
+            const auto fallback = defaults.find(scene);
+            const auto selected = npc.value_or(fallback == defaults.end() ? "" : fallback->second);
+            const auto resident = residents.find(selected);
+            if (resident==residents.end() ||
+                (selected=="sun" && before.value("rescue","")!="saved")) return error("life_action_unavailable");
+            const auto live = find_resident(before,selected);
+            if (movable(selected) ? live.is_null() : scene!=resident->second.scene) return error("life_action_unavailable");
+            const auto tile = live.is_null() ? resident->second.tile : live.value("tile",0);
+            if (npc && std::abs(before.value("tile",0)-tile)>1) return error("move_closer");
+            auto context = quest_.life_dialogue_context(player,life,selected);
+            context["npc"] = selected;
+            context["scene"] = scene;
+            context["revision"] = before.at("revision");
+            std::string fact;
+            if (selected=="merchant" && before.value("sold_herbs",false)) fact = "我见过这位客人售药。";
+            if (selected=="merchant" && before.contains("sun_report")) fact += before.at("sun_report").get<std::string>();
+            if (selected=="senior" && before.value("helped",0)>0) fact = "我记得你给我送过药。";
+            if (selected=="disciple" && before.value("sword",0)>0) fact = "你已学会一式重阳剑法。";
+            if (selected=="sun") fact = before.value("sun_greeting","");
+            if (selected=="keeper" && scene=="hidden_vale") fact = "蜂群新迁进石屋旁的树。小声些，别惊动它们。";
+            if (selected=="keeper" && scene=="tomb") fact = "墓里人多，我出来走走。有什么话就在林边说吧。";
+            if (selected=="guo" && scene=="city_wall") fact = "守军需要接应。先把伤者送到城墙内侧。";
+            if (selected=="huang" && scene=="city_wall") fact = "城上缺物资。把送来的东西交到我手里，我会清点。";
+            if (selected=="yelv") fact = before.at("siege").value("phase","")=="attack" ?
+                "我正接应城上换防的守军。你若来帮忙，先选一处城段。" : "我在城头巡视，留意城下的动静。";
+            context["fact"] = std::move(fact);
+            return context;
+        }, [this, request, message, snapshot, movable, find_resident](std::optional<Json> context, const char* failure) {
+            if (!context || context->contains("error") || context->contains("previous")) {
+                reactor_.finish(*request, !context ? error(failure) :
+                    context->contains("previous") ? context->at("previous") : std::move(*context));
                 return;
             }
-            turn.npc=npc.value_or(resident->second.front());
-            turn.message=*message;
-            turn.quest_state=before->at("life")==1 ? "少年杨过" : "当地孩童";
-            const bool saw_sale=turn.npc=="merchant" && before->value("sold_herbs",false);
-            std::string fact=saw_sale ? "我见过这位客人售药。" :
-                scene=="courtyard" && before->value("helped",0)>0 ? "我记得这位客人给师兄送药。" :
-                scene=="tomb_room" ? "小龙女在石室里第一次问起这位来客的来意。" : "尚无交往记录。";
-            if (turn.npc=="merchant" && before->contains("sun_report")) {
-                if (!saw_sale) fact.clear();
-                fact+=before->at("sun_report").get<std::string>();
+            const auto scene = context->at("scene");
+            AgentTurn turn;
+            turn.request_id = request->id;
+            turn.npc = context->at("npc").get<std::string>();
+            turn.message = *message;
+            turn.quest_state = request->input.at("life")==1 ? "少年杨过" : "当地孩童";
+            const auto& fact = context->at("fact").get_ref<const std::string&>();
+            if (context->contains("event")) turn.history.push_back("亲历事件："+context->at("event").get<std::string>());
+            if (!fact.empty()) turn.history.push_back("我亲历或获报的事："+fact);
+            const auto& history = context->at("history");
+            const auto count = std::min<std::size_t>(history.size(),3);
+            for (auto i=history.size()-count; i<history.size(); ++i) {
+                turn.history.push_back("玩家："+history[i].value("user",""));
+                turn.history.push_back("NPC："+history[i].value("assistant",""));
             }
-            turn.history.push_back("我亲历或获报的事："+turn.quest_state+"。"+fact);
+            const auto fallback = fact.empty() ? residents.at(turn.npc).greeting : fact;
             enqueue(rpc_,request,[this,request,turn]{return decide(*request,turn);},
-                [this,request,snapshot,scene,fact,before](std::optional<AgentDecision> decision,const char*) {
+                [this,request,snapshot,scene,fallback,npc=turn.npc,revision=context->at("revision"),movable,find_resident](std::optional<AgentDecision> decision,const char*) {
                     const bool used=decision && decision->kind==AgentDecision::Kind::reply;
-                    const auto text=used ? decision->reply : fact;
-                    database(request,[request,snapshot,scene,text,used,before] {
+                    const auto text=used ? decision->reply : fallback;
+                    database(request,[this,request,snapshot,scene,text,used,npc,revision,movable,find_resident] {
                         const auto current=snapshot();
                         if (!current.value("ok",false) || current.at("life")!=request->input["life"] || current.at("scene")!=scene ||
-                            current.at("revision")!=before->at("revision"))
+                            current.at("revision")!=revision)
                             return reply(error("stale_life"));
-                        return reply(Json{{"ok",true},{"message",text},{"degraded",!used}});
+                        if (movable(npc)) {
+                            const auto resident=find_resident(current,npc);
+                            if (resident.is_null() || (request->input.contains("npc") &&
+                                std::abs(current.value("tile",0)-resident.value("tile",0))>1))
+                                return reply(error("npc_unavailable"));
+                        }
+                        return reply(quest_.finish_life_chat(*request->player,request->id,request->input,npc,
+                            Json{{"ok",true},{"message",text},{"degraded",!used}},request->control.get()));
                     });
                 });
         });
