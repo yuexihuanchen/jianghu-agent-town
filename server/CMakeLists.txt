@@ -86,7 +86,7 @@ add_custom_command(
     VERBATIM)
 
 add_library(zhongnan_core STATIC
-    src/byte_buffer.cpp src/reactor_core.cpp ${PLATFORM_SOURCE}
+    src/byte_buffer.cpp src/db_connection.cpp src/reactor_core.cpp ${PLATFORM_SOURCE}
     src/quest.cpp src/agent_client.cpp ${CPP_SOURCES} ${CPP_HEADERS} ${PYTHON_OUTPUTS})
 target_compile_features(zhongnan_core PUBLIC cxx_std_17)
 set_target_properties(zhongnan_core PROPERTIES CXX_EXTENSIONS OFF)
@@ -183,6 +183,7 @@ if(BUILD_TESTING)
 
     zhongnan_add_unit_test(byte_buffer_test tests/byte_buffer_test.cpp)
     zhongnan_add_unit_test(reactor_edge_test tests/reactor_edge_test.cpp)
+    zhongnan_add_unit_test(sqlite_wal_test tests/sqlite_wal_test.cpp)
 
     add_test(NAME backend_smoke COMMAND "${Python3_EXECUTABLE}" -B
         "${ROOT}/scripts/backend-smoke.py" "$<TARGET_FILE:zhongnan_server>")

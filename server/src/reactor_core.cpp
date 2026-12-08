@@ -15,7 +15,7 @@ constexpr std::size_t max_frame = 64 * 1024;
 constexpr std::size_t max_output = 128 * 1024;
 constexpr std::size_t max_connections = 512;
 constexpr std::size_t max_in_flight = 16;
-constexpr std::size_t max_jobs = 128;
+constexpr std::size_t max_jobs = 256;
 constexpr auto idle_timeout = 30s;
 constexpr auto request_timeout = 3s;
 std::string encode_frame(const Json& message) {

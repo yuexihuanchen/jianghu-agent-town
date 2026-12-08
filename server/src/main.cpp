@@ -9,13 +9,17 @@
 #include <algorithm>
 #include <chrono>
 #include <charconv>
+#include <condition_variable>
 #include <cstdlib>
 #include <iostream>
 #include <map>
+#include <memory>
+#include <mutex>
 #include <set>
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace zhongnan {
 namespace {
@@ -57,10 +61,64 @@ std::chrono::milliseconds agent_budget() {
     return std::chrono::milliseconds(milliseconds);
 }
 
+class ReadPool {
+public:
+    ReadPool(const std::string& path, std::size_t count)
+        : enabled_(path != ":memory:" && path.find("mode=memory") == std::string::npos) {
+        if (!enabled_) return;
+        connections_.reserve(count);
+        for (std::size_t i = 0; i < count; ++i) {
+            connections_.push_back(std::make_unique<DbConnection>(path, DbConnection::Mode::read_only));
+        }
+    }
+
+    bool enabled() const noexcept { return enabled_; }
+
+    class Lease {
+    public:
+        Lease(ReadPool& pool, std::unique_ptr<DbConnection> conn)
+            : pool_(&pool), conn_(std::move(conn)) {}
+        ~Lease() {
+            if (pool_ && conn_) pool_->release(std::move(conn_));
+        }
+        Lease(const Lease&) = delete;
+        Lease& operator=(const Lease&) = delete;
+
+        DbConnection& operator*() noexcept { return *conn_; }
+        DbConnection* operator->() noexcept { return conn_.get(); }
+
+    private:
+        ReadPool* pool_;
+        std::unique_ptr<DbConnection> conn_;
+    };
+
+    Lease acquire() {
+        std::unique_lock<std::mutex> lock(mutex_);
+        available_.wait(lock, [this] { return !connections_.empty(); });
+        auto conn = std::move(connections_.back());
+        connections_.pop_back();
+        return Lease(*this, std::move(conn));
+    }
+
+private:
+    void release(std::unique_ptr<DbConnection> conn) {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            connections_.push_back(std::move(conn));
+        }
+        available_.notify_one();
+    }
+
+    bool enabled_ = false;
+    std::mutex mutex_;
+    std::condition_variable available_;
+    std::vector<std::unique_ptr<DbConnection>> connections_;
+};
+
 class Backend {
 public:
     Backend(std::uint16_t game_port, std::uint16_t agent_port, const char* database, std::optional<std::uint32_t> seed, const std::string& address)
-        : quest_(database,seed), agent_(agent_port), rpc_budget_(agent_budget()),
+        : quest_(database, seed), read_pool_(quest_.path(), 2), agent_(agent_port), rpc_budget_(agent_budget()),
           reactor_(game_port, std::max(3000ms, 2 * rpc_budget_ + 1000ms),
                    [this](RequestPtr request) { handle(request); }, address) {}
 
@@ -114,6 +172,23 @@ private:
         });
     }
 
+    template <class Work>
+    void database_read(const RequestPtr& request, Work work) {
+        if (!read_pool_.enabled()) {
+            database(request, [this, work = std::move(work)]() mutable {
+                return work(quest_.connection());
+            });
+            return;
+        }
+        enqueue(db_read_, request, [this, work = std::move(work)]() mutable {
+            auto conn = read_pool_.acquire();
+            return work(*conn);
+        }, [this, request](std::optional<Response> result, const char* failure) {
+            if (!result) result = reply(error(failure));
+            reactor_.finish(*request, std::move(result->data), result->bind);
+        });
+    }
+
     AgentDecision decide(const Request& request, const AgentTurn& turn) {
         const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(request.control->deadline() - Clock::now());
         return agent_.decide(turn, std::min(remaining, request.op == "ping" ? 500ms : rpc_budget_));
@@ -152,12 +227,15 @@ private:
             reactor_.finish(*request, error("invalid_request"));
             return;
         }
-        database(request, [this, request, token] {
-            if (token) {
-                auto player = quest_.resume(*token);
+        if (token) {
+            database_read(request, [token](DbConnection& conn) {
+                auto player = Quest::resume_on(conn, *token);
                 if (!player) return reply(error("invalid_token"));
                 return Response{Json{{"ok", true}, {"token", *token}}, player};
-            }
+            });
+            return;
+        }
+        database(request, [this, request] {
             auto result = quest_.guest(request->control.get());
             if (!result.value("ok", false)) return reply(std::move(result));
             const auto player = result.at("player_id").get<Player>();
@@ -409,7 +487,9 @@ private:
             return;
         }
         if (request->op == "life_guide" && request->input.empty()) {
-            database(request, [this, request] { return reply(quest_.life_guide(*request->player)); });
+            database_read(request, [request](DbConnection& conn) {
+                return reply(Quest::life_guide_on(conn, *request->player));
+            });
             return;
         }
         if (request->op == "life") {
@@ -423,16 +503,18 @@ private:
         if (request->op == "status" && request->input.empty()) {
             if (trace_status_) {
                 const auto queued = Clock::now();
-                database(request, [this, request, queued] {
+                database_read(request, [request, queued](DbConnection& conn) {
                     const auto started = Clock::now();
-                    auto result = quest_.state(*request->player);
+                    auto result = Quest::state_on(conn, *request->player);
                     using Micros = std::chrono::duration<double, std::micro>;
                     result["timing_us"] = {{"db_queue", Micros(started - queued).count()},
                                            {"db_work", Micros(Clock::now() - started).count()}};
                     return reply(std::move(result));
                 });
             } else {
-                database(request, [this, request] { return reply(quest_.state(*request->player)); });
+                database_read(request, [request](DbConnection& conn) {
+                    return reply(Quest::state_on(conn, *request->player));
+                });
             }
         } else if (request->op == "growth" || request->op == "meditate" ||
                    request->op == "set_name" || request->op == "journey" ||
@@ -453,12 +535,14 @@ private:
     }
 
     Quest quest_;
+    ReadPool read_pool_;
     AgentClient agent_;
     const std::chrono::milliseconds rpc_budget_;
     const bool trace_status_ = std::getenv("ZHONGNAN_TRACE_STATUS") != nullptr;
     std::set<ChatKey> active_chats_;
     Reactor reactor_;
-    WorkQueue db_{64, 1};
+    WorkQueue db_{128, 1};
+    WorkQueue db_read_{128, 2};
     WorkQueue rpc_{64, 2};
 };
 }  // namespace
