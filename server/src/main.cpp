@@ -189,8 +189,8 @@ private:
             auto pushes = std::move(result->pushes);
             reactor_.finish(*request, std::move(result->data), result->bind);
             for (auto& push : pushes) {
-                if (reactor_.is_subscribed(push.connection)) {
-                    reactor_.push_event(push.connection, std::move(push.event));
+                if (reactor_.is_subscribed(push.connection) &&
+                    reactor_.push_event(push.connection, std::move(push.event))) {
                     metrics_.push_events_sent.fetch_add(1, std::memory_order_relaxed);
                 }
             }

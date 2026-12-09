@@ -52,7 +52,7 @@ public:
     void post(Task completion);
     bool is_pending(const Request& request) const;
     void finish(const Request& request, Json reply, std::optional<std::int64_t> bind = {});
-    void push_event(std::uint64_t connection_key, Json event_frame);
+    bool push_event(std::uint64_t connection_key, Json event_frame);
     void set_subscribed(std::uint64_t connection_key, bool enabled);
     bool is_subscribed(std::uint64_t connection_key) const;
 

@@ -10,12 +10,14 @@ var socket := StreamPeerTCP.new()
 var buffer := PackedByteArray()
 var profile_token := ""
 var session_bound := false
+var _request_in_flight := false
 
 
 func close() -> void:
 	socket.disconnect_from_host()
 	buffer.clear()
 	session_bound = false
+	_request_in_flight = false
 
 
 func open() -> bool:
@@ -53,6 +55,7 @@ func bind_profile() -> Dictionary:
 
 
 func request(op: String, fields: Dictionary, request_id: String) -> Dictionary:
+	_request_in_flight = true
 	var body := fields.duplicate()
 	body["op"] = op
 	body["id"] = request_id
@@ -93,6 +96,7 @@ func request(op: String, fields: Dictionary, request_id: String) -> Dictionary:
 				event_received.emit(answer)
 				continue
 			if answer is Dictionary and answer.get("id") == request_id and answer.get("ok") is bool:
+				_request_in_flight = false
 				return answer
 			protocol_error = true
 			break
@@ -104,7 +108,7 @@ func request(op: String, fields: Dictionary, request_id: String) -> Dictionary:
 
 
 func poll_events() -> void:
-	if socket.get_status() != StreamPeerTCP.STATUS_CONNECTED:
+	if _request_in_flight or socket.get_status() != StreamPeerTCP.STATUS_CONNECTED:
 		return
 	socket.poll()
 	if socket.get_status() != StreamPeerTCP.STATUS_CONNECTED:

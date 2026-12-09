@@ -34,24 +34,23 @@ public:
                                    std::string_view tag,
                                    std::string_view req_id,
                                    std::string_view message) {
+        const auto append_sanitized = [](std::string& out, std::string_view text) {
+            for (char ch : text) {
+                out.push_back((ch == '\r' || ch == '\n') ? ' ' : ch);
+            }
+        };
         std::string line;
         line.reserve(48 + level.size() + tag.size() + req_id.size() + message.size());
         line.push_back('[');
         line.append(std::to_string(ts_ms));
         line.append("][");
-        line.append(level);
+        append_sanitized(line, level);
         line.append("][");
-        line.append(tag);
+        append_sanitized(line, tag);
         line.append("][req=");
-        line.append(req_id);
+        append_sanitized(line, req_id);
         line.append("] ");
-        for (char ch : message) {
-            if (ch == '\r' || ch == '\n') {
-                line.push_back(' ');
-            } else {
-                line.push_back(ch);
-            }
-        }
+        append_sanitized(line, message);
         line.push_back('\n');
         return line;
     }

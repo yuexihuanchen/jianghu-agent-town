@@ -305,8 +305,21 @@ struct Reactor::Impl {
         send_response(request.connection, std::move(response));
     }
 
-    void push_event(std::uint64_t key, Json event_frame) {
-        send_response(key, std::move(event_frame));
+    bool push_event(std::uint64_t key, Json event_frame) {
+        auto found = connections.find(key);
+        if (found == connections.end()) return false;
+        auto& connection = found->second;
+        if (connection.peer_eof) return false;
+        auto frame = encode_frame(event_frame);
+        if (frame.size() > max_frame + 4 || frame.size() + connection.output.readable_bytes() > max_output) {
+            return false;
+        }
+        const bool was_empty = connection.output.empty();
+        connection.output.append(frame);
+        if (was_empty) {
+            io->want_write(key, true);
+        }
+        return true;
     }
 
     void set_subscribed(std::uint64_t key, bool enabled) {
@@ -318,7 +331,7 @@ struct Reactor::Impl {
 
     bool is_subscribed(std::uint64_t key) const {
         const auto found = connections.find(key);
-        return found != connections.end() && found->second.subscribed;
+        return found != connections.end() && !found->second.peer_eof && found->second.subscribed;
     }
 
     void expire() {
@@ -466,8 +479,8 @@ void Reactor::finish(const Request& request, Json reply, std::optional<std::int6
     impl_->finish(request, std::move(reply), bind);
 }
 
-void Reactor::push_event(std::uint64_t connection_key, Json event_frame) {
-    impl_->push_event(connection_key, std::move(event_frame));
+bool Reactor::push_event(std::uint64_t connection_key, Json event_frame) {
+    return impl_->push_event(connection_key, std::move(event_frame));
 }
 
 void Reactor::set_subscribed(std::uint64_t connection_key, bool enabled) {

@@ -63,8 +63,10 @@ TEST(ObservabilityTest, MetricsSnapshotTracksCountersAndLoggerFormatsExceptionWh
     EXPECT_EQ(snap.at("push_events_sent").get<std::uint64_t>(), 7u);
 
     const std::string formatted =
-        Logger::format_line(1700000000123LL, "ERROR", "worker", "req-42", "sqlite locked\nretry later");
-    EXPECT_EQ(formatted, "[1700000000123][ERROR][worker][req=req-42] sqlite locked retry later\n");
+        Logger::format_line(1700000000123LL, "ERROR", "worker\ninjected", "req-42\r\nFAKE", "sqlite locked\nretry later");
+    EXPECT_EQ(formatted, "[1700000000123][ERROR][worker injected][req=req-42  FAKE] sqlite locked retry later\n");
+    EXPECT_EQ(formatted.find('\n'), formatted.size() - 1);
+    EXPECT_EQ(formatted.find('\r'), std::string::npos);
 
     std::ostringstream oss;
     try {

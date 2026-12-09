@@ -392,6 +392,109 @@ TEST(ReactorEdgeTest, PushEventDeliveredToPeerWithoutCorruptingPendingRequest) {
     EXPECT_EQ(observed_peer_ip, "127.0.0.1");
 }
 
+TEST(ReactorEdgeTest, PushEventDropsBestEffortOnBackpressureAndRejectsDisconnectedOrPeerEof) {
+    [[maybe_unused]] WinsockGuard winsock;
+    const std::uint16_t port = pick_free_port();
+    ASSERT_NE(port, 0u);
+
+    zhongnan::ServerMetrics metrics;
+    zhongnan::Reactor* reactor_ptr = nullptr;
+    bool push_unknown_ok = true;
+    bool push_fit_1 = false;
+    bool push_fit_2 = false;
+    bool push_fit_3 = false;
+    bool push_overflow_dropped = true;
+    bool push_oversized_dropped = true;
+
+    Signal eof_check_done;
+    bool eof_is_subscribed = true;
+    bool eof_push_ok = true;
+
+    zhongnan::Reactor reactor(
+        port, 500ms,
+        [&](std::shared_ptr<const zhongnan::Request> req) {
+            if (req->op == "backpressure") {
+                push_unknown_ok = reactor_ptr->push_event(999999, zhongnan::Json{{"event", "ghost"}});
+                const std::string chunk(40000, 'p');
+                push_fit_1 = reactor_ptr->push_event(req->connection, zhongnan::Json{{"event", "burst"}, {"seq", 1}, {"pad", chunk}});
+                push_fit_2 = reactor_ptr->push_event(req->connection, zhongnan::Json{{"event", "burst"}, {"seq", 2}, {"pad", chunk}});
+                push_fit_3 = reactor_ptr->push_event(req->connection, zhongnan::Json{{"event", "burst"}, {"seq", 3}, {"pad", chunk}});
+                // 4th 40KB push exceeds max_output (128KB): must return false without disconnecting peer.
+                push_overflow_dropped = reactor_ptr->push_event(req->connection, zhongnan::Json{{"event", "burst"}, {"seq", 4}, {"pad", chunk}});
+                // Oversized frame (>64KB max_frame): must return false without disconnecting peer.
+                push_oversized_dropped = reactor_ptr->push_event(req->connection, zhongnan::Json{{"event", "huge"}, {"pad", std::string(70000, 'h')}});
+                reactor_ptr->finish(*req, zhongnan::Json{{"ok", true}, {"echo", "backpressure"}});
+            } else if (req->op == "eof_test") {
+                const auto conn = req->connection;
+                reactor_ptr->set_subscribed(conn, true);
+                reactor_ptr->finish(*req, zhongnan::Json{{"ok", true}, {"echo", "eof_test"}});
+                reactor_ptr->post([&, conn] {
+                    eof_is_subscribed = reactor_ptr->is_subscribed(conn);
+                    eof_push_ok = reactor_ptr->push_event(conn, zhongnan::Json{{"event", "after_eof"}});
+                    eof_check_done.notify();
+                });
+            } else {
+                reactor_ptr->finish(*req, zhongnan::Json{{"ok", true}, {"echo", req->op}});
+            }
+        },
+        "127.0.0.1", 0, &metrics);
+    reactor_ptr = &reactor;
+    ReactorRunner runner(reactor);
+
+    // 1. Backpressure drop must NOT disconnect healthy peer.
+    {
+        ScopedSocket client(connect_loopback(port));
+        ASSERT_NE(client.fd, kInvalidSocket);
+        ASSERT_TRUE(send_all(client.fd, make_frame({{"id", "bp-1"}, {"op", "backpressure"}})));
+
+        for (int seq = 1; seq <= 3; ++seq) {
+            const auto ev = read_frame(client.fd);
+            ASSERT_TRUE(ev.has_value());
+            EXPECT_FALSE(ev->contains("id"));
+            EXPECT_EQ(ev->at("event").get<std::string>(), "burst");
+            EXPECT_EQ(ev->at("seq").get<int>(), seq);
+        }
+
+        const auto reply = read_frame(client.fd);
+        ASSERT_TRUE(reply.has_value());
+        EXPECT_EQ(reply->at("id").get<std::string>(), "bp-1");
+        EXPECT_TRUE(reply->at("ok").get<bool>());
+
+        // Connection must still be healthy and serve subsequent requests.
+        ASSERT_TRUE(send_all(client.fd, make_frame({{"id", "bp-alive"}, {"op", "ping"}})));
+        const auto alive = read_frame(client.fd);
+        ASSERT_TRUE(alive.has_value());
+        EXPECT_EQ(alive->at("id").get<std::string>(), "bp-alive");
+        EXPECT_TRUE(alive->at("ok").get<bool>());
+    }
+
+    EXPECT_FALSE(push_unknown_ok);
+    EXPECT_TRUE(push_fit_1);
+    EXPECT_TRUE(push_fit_2);
+    EXPECT_TRUE(push_fit_3);
+    EXPECT_FALSE(push_overflow_dropped);
+    EXPECT_FALSE(push_oversized_dropped);
+
+    // 2. Half-closed (peer_eof) connection must not be treated as subscribed or receive push events.
+    {
+        ScopedSocket client(connect_loopback(port));
+        ASSERT_NE(client.fd, kInvalidSocket);
+        ASSERT_TRUE(send_all(client.fd, make_frame({{"id", "eof-1"}, {"op", "eof_test"}})));
+        shutdown_write(client.fd);
+
+        const auto reply = read_frame(client.fd);
+        ASSERT_TRUE(reply.has_value());
+        EXPECT_EQ(reply->at("id").get<std::string>(), "eof-1");
+        EXPECT_TRUE(reply->at("ok").get<bool>());
+
+        char trailing = 0;
+        EXPECT_EQ(::recv(client.fd, &trailing, 1, 0), 0);
+        ASSERT_TRUE(eof_check_done.wait_for(2000ms));
+        EXPECT_FALSE(eof_is_subscribed);
+        EXPECT_FALSE(eof_push_ok);
+    }
+}
+
 TEST(ReactorEdgeTest, PerIpConnectionCapRejectsExcessConnections) {
     [[maybe_unused]] WinsockGuard winsock;
     const std::uint16_t port = pick_free_port();
