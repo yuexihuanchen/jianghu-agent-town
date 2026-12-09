@@ -70,27 +70,6 @@ void DbConnection::execute(const char* sql) {
     }
 }
 
-sqlite3_stmt* DbConnection::acquire_statement(const char* sql) {
-    const std::string_view key(sql);
-    const auto found = statements_.find(key);
-    if (found != statements_.end()) {
-        sqlite3_reset(found->second.stmt);
-        sqlite3_clear_bindings(found->second.stmt);
-        return found->second.stmt;
-    }
-    sqlite3_stmt* stmt = nullptr;
-    if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK) {
-        throw_last_error();
-    }
-    try {
-        statements_.emplace(std::string(key), CachedEntry{stmt, false});
-    } catch (...) {
-        sqlite3_finalize(stmt);
-        throw;
-    }
-    return stmt;
-}
-
 DbConnection::StatementCheckout DbConnection::checkout_statement(const char* sql) {
     const std::string_view key(sql);
     const auto found = statements_.find(key);

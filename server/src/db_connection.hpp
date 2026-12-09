@@ -30,7 +30,6 @@ public:
     Mode mode() const noexcept { return mode_; }
 
     void execute(const char* sql);
-    sqlite3_stmt* acquire_statement(const char* sql);
     std::size_t cached_statement_count() const noexcept { return statements_.size(); }
 
     int changes() const noexcept;

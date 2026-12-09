@@ -1,0 +1,258 @@
+{
+  "journey_npcs": [
+    {
+      "id": "hong",
+      "scene": "huashan",
+      "witnessed_event": "watch_duel",
+      "evidence": "你方才在雪脊旁看了半天，倒耐得住风雪。"
+    },
+    {
+      "id": "ouyang",
+      "scene": "huashan",
+      "witnessed_event": "show_form",
+      "evidence": "孩儿，你刚才代演那一式，已摸着运劲的门道。"
+    },
+    {
+      "id": "valley_guest",
+      "scene": "jueqing_valley",
+      "witnessed_event": "help_traveler",
+      "evidence": "多亏你扶我离开情花径。"
+    },
+    {
+      "id": "gongsun",
+      "scene": "jueqing_valley",
+      "witnessed_event": "help_traveler",
+      "evidence": "那位旅人告诉我，是杨过救了他。多谢你出手。"
+    },
+    {
+      "id": "guzhu",
+      "scene": "jueqing_valley",
+      "witnessed_event": "valley_gate",
+      "evidence": "方才你走到内院门口。若有事，请先在庄门说清。"
+    },
+    {
+      "id": "guo",
+      "scene": "xiangyang",
+      "witnessed_event": "take_medicine",
+      "evidence": "过儿，我把药箱交给你了。去找蓉儿吧。"
+    },
+    {
+      "id": "huang",
+      "scene": "xiangyang",
+      "witnessed_event": "deliver_medicine",
+      "evidence": "过儿，你送来的药箱已交给医棚。"
+    },
+    {
+      "id": "boatman",
+      "scene": "peach_island",
+      "witnessed_event": "read_landmark",
+      "evidence": "我方才说的潮声与刻石，便是辨认回程的线索。"
+    },
+    {
+      "id": "yaoshi",
+      "scene": "peach_island",
+      "witnessed_event": "explain_path",
+      "evidence": "你刚才说的辨路之法有点意思。"
+    },
+    {
+      "id": "porter",
+      "scene": "market",
+      "witnessed_event": "take_errand",
+      "evidence": "少侠，我方才托你找的货单是交给前面那位行商的。"
+    },
+    {
+      "id": "merchant",
+      "scene": "market",
+      "witnessed_event": "report_errand",
+      "evidence": "你已经帮我找回了那张货单，多谢。"
+    }
+  ],
+  "life_residents": [
+    {
+      "id": "instructor",
+      "scene": "courtyard",
+      "tile": 0,
+      "greeting": "站稳了。你有何事？",
+      "movable": false
+    },
+    {
+      "id": "senior",
+      "scene": "courtyard",
+      "tile": 2,
+      "greeting": "且看我的脚下。方才那步，你可看清了？",
+      "movable": false
+    },
+    {
+      "id": "disciple",
+      "scene": "courtyard",
+      "tile": 4,
+      "greeting": "到边上说。场中央还要留给过招的人。",
+      "movable": false
+    },
+    {
+      "id": "keeper",
+      "scene": "tomb_room",
+      "tile": 3,
+      "greeting": "坐下说。石室里听得见。",
+      "movable": true
+    },
+    {
+      "id": "sun",
+      "scene": "tomb",
+      "tile": 4,
+      "greeting": "慢一点，这条山路不好走。",
+      "movable": false
+    },
+    {
+      "id": "merchant",
+      "scene": "market",
+      "tile": 3,
+      "greeting": "我正理着账。是买药，还是有话要说？",
+      "movable": false
+    },
+    {
+      "id": "porter",
+      "scene": "market",
+      "tile": 2,
+      "greeting": "让我放下担子。你说。",
+      "movable": false
+    },
+    {
+      "id": "tea_keeper",
+      "scene": "market",
+      "tile": 3,
+      "greeting": "檐下有空位，来歇歇脚。",
+      "movable": false
+    },
+    {
+      "id": "wheel_master",
+      "scene": "market",
+      "tile": 3,
+      "greeting": "年轻人，你为何在此停步？",
+      "movable": false
+    },
+    {
+      "id": "hong",
+      "scene": "huashan",
+      "tile": 2,
+      "greeting": "风大，往背风处站。",
+      "movable": false
+    },
+    {
+      "id": "ouyang",
+      "scene": "huashan",
+      "tile": 4,
+      "greeting": "站住，你看清方才那一式了吗？",
+      "movable": false
+    },
+    {
+      "id": "valley_guest",
+      "scene": "jueqing_valley",
+      "tile": 2,
+      "greeting": "别碰路边的花，有刺。",
+      "movable": false
+    },
+    {
+      "id": "guzhu",
+      "scene": "jueqing_valley",
+      "tile": 3,
+      "greeting": "客人来访，可曾问过庄门？",
+      "movable": false
+    },
+    {
+      "id": "gongsun",
+      "scene": "jueqing_valley",
+      "tile": 4,
+      "greeting": "若要问路，我知道哪边能绕过去。",
+      "movable": true
+    },
+    {
+      "id": "guo",
+      "scene": "xiangyang",
+      "tile": 2,
+      "greeting": "城门来往的人多，到这边说。",
+      "movable": true
+    },
+    {
+      "id": "huang",
+      "scene": "xiangyang",
+      "tile": 4,
+      "greeting": "且等我把医棚这笔账记下。你有何事？",
+      "movable": true
+    },
+    {
+      "id": "boatman",
+      "scene": "peach_island",
+      "tile": 2,
+      "greeting": "站稳。听见潮声了吗？",
+      "movable": false
+    },
+    {
+      "id": "yaoshi",
+      "scene": "peach_island",
+      "tile": 4,
+      "greeting": "你是从哪条路进来的？",
+      "movable": false
+    },
+    {
+      "id": "yelv",
+      "scene": "city_wall",
+      "tile": 2,
+      "greeting": "城上风紧。你若愿相助，跟紧守军。",
+      "movable": true
+    }
+  ],
+  "scene_default_npcs": {
+    "courtyard": "instructor",
+    "tomb_room": "keeper",
+    "market": "merchant",
+    "huashan": "hong",
+    "jueqing_valley": "gongsun",
+    "xiangyang": "guo",
+    "peach_island": "boatman"
+  },
+  "expansion_links": [
+    {
+      "from": "jueqing_valley",
+      "to": "heartbreak_cliff",
+      "exit": 6,
+      "entrance": 0
+    },
+    {
+      "from": "heartbreak_cliff",
+      "to": "cliff_pool",
+      "exit": 5,
+      "entrance": 0
+    },
+    {
+      "from": "cliff_pool",
+      "to": "hidden_vale",
+      "exit": 4,
+      "entrance": 0
+    },
+    {
+      "from": "xiangyang",
+      "to": "eagle_forest",
+      "exit": 6,
+      "entrance": 0
+    },
+    {
+      "from": "eagle_forest",
+      "to": "sword_tomb",
+      "exit": 6,
+      "entrance": 0
+    },
+    {
+      "from": "eagle_forest",
+      "to": "eagle_stream",
+      "exit": 4,
+      "entrance": 0
+    },
+    {
+      "from": "xiangyang",
+      "to": "city_wall",
+      "exit": 5,
+      "entrance": 0
+    }
+  ]
+}

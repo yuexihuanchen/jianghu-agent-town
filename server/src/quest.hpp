@@ -1,11 +1,13 @@
 #pragma once
 
 #include "db_connection.hpp"
+#include "idempotency_store.hpp"
+#include "multiplayer_world.hpp"
+#include "single_player_service.hpp"
+#include "world_config.hpp"
 
 #include <atomic>
-#include <chrono>
 #include <cstdint>
-#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -25,6 +27,8 @@ public:
 
     const std::string& path() const noexcept { return db_.path(); }
     DbConnection& connection() noexcept { return db_; }
+    const WorldConfig& world_config() const noexcept { return config_; }
+    IdempotencyStore& idempotency_store() noexcept { return idempotency_; }
     int total_changes() const noexcept { return db_.total_changes(); }
 
     static std::optional<std::int64_t> resume_on(DbConnection& conn, const std::string& token);
@@ -58,59 +62,11 @@ public:
                      const Json& response, RequestControl* control = nullptr);
 
 private:
-    struct Presence {
-        std::uint64_t connection;
-        std::int64_t seen;
-        std::shared_ptr<std::atomic<std::int64_t>> closed;
-        std::string scene;
-        std::int64_t tile;
-        std::string name;
-        std::int64_t life;
-        std::string weapon;
-    };
-
-    struct LifeSnapshot {
-        std::int64_t generation = 1;
-        std::int64_t lived = 0;
-        std::int64_t herbs = 0;
-        std::int64_t coins = 0;
-        std::int64_t hp = 2;
-        std::int64_t sword = 0;
-        std::int64_t family = 0;
-        std::int64_t helped = 0;
-        std::int64_t elapsed = 0;
-        std::int64_t ripe = 0;
-        std::int64_t tile = 2;
-        std::int64_t revision = 0;
-        std::int64_t deadline = 0;
-        std::string scene;
-        std::string stance;
-        std::string message;
-        std::string rescue;
-        std::string rescue_memory;
-        std::string reporter;
-        bool memory = false;
-        bool won = false;
-        bool is_look = false;
-    };
-
-    Json build_life_snapshot(std::int64_t id, const LifeSnapshot& snap, std::string& equipped_weapon);
-    Json recent_dialogue(std::int64_t player, const std::string& key);
-    bool is_meditating(std::int64_t player, std::uint64_t connection) const;
-    Json refresh_replayed_growth(Json response, std::int64_t player, std::uint64_t connection);
-
-    using Clock = std::chrono::steady_clock;
-    struct OnlineTraining {
-        std::uint64_t connection;
-        Clock::time_point updated;
-        bool meditating;
-    };
-
     DbConnection db_;
-    std::map<std::int64_t, Presence> life_presence_;
-    std::int64_t world_seen_ = 0;
-    std::map<std::int64_t, OnlineTraining> online_training_;
-    Clock::time_point next_training_cleanup_ = Clock::time_point::min();
+    WorldConfig config_;
+    IdempotencyStore idempotency_;
+    SinglePlayerService single_player_;
+    MultiplayerWorld multiplayer_;
 };
 
 }  // namespace zhongnan

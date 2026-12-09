@@ -87,7 +87,9 @@ add_custom_command(
 
 add_library(zhongnan_core STATIC
     src/byte_buffer.cpp src/db_connection.cpp src/reactor_core.cpp ${PLATFORM_SOURCE}
-    src/quest.cpp src/agent_client.cpp ${CPP_SOURCES} ${CPP_HEADERS} ${PYTHON_OUTPUTS})
+    src/world_config.cpp src/idempotency_store.cpp src/single_player_service.cpp
+    src/multiplayer_world.cpp src/quest.cpp src/agent_client.cpp
+    ${CPP_SOURCES} ${CPP_HEADERS} ${PYTHON_OUTPUTS})
 target_compile_features(zhongnan_core PUBLIC cxx_std_17)
 set_target_properties(zhongnan_core PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(zhongnan_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -185,6 +187,8 @@ if(BUILD_TESTING)
     zhongnan_add_unit_test(reactor_edge_test tests/reactor_edge_test.cpp)
     zhongnan_add_unit_test(sqlite_wal_test tests/sqlite_wal_test.cpp)
     zhongnan_add_unit_test(async_agent_test tests/async_agent_test.cpp)
+    zhongnan_add_unit_test(world_engine_test tests/world_engine_test.cpp)
+    target_compile_definitions(world_engine_test PRIVATE "ZHONGNAN_WORLD_CONFIG_PATH=\"${ROOT}/data/world_config.json\"")
 
     add_test(NAME backend_smoke COMMAND "${Python3_EXECUTABLE}" -B
         "${ROOT}/scripts/backend-smoke.py" "$<TARGET_FILE:zhongnan_server>")
