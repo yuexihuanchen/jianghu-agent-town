@@ -1,0 +1,614 @@
+{
+  "environment": "Linux-6.6.114.1-microsoft-standard-WSL2-x86_64 (GCC 11.4 Release, /mnt/d DB)",
+  "load_benchmark": {
+    "before": {
+      "time_utc": "2026-12-08T16:25:31.242548+00:00",
+      "host_cpu": "AMD Ryzen 7 H 255 w/ Radeon 780M Graphics",
+      "kernel": "6.6.114.1-microsoft-standard-WSL2",
+      "python": "3.10.12",
+      "connections": 48,
+      "warmup_seconds": 1,
+      "measurement_seconds": 5,
+      "repeats": 1,
+      "mixed_mock_delay_ms": 350,
+      "revision": null,
+      "trace_status": false,
+      "binaries": {
+        "single": {
+          "revision": null,
+          "sha256": "da36e812fb10c1fcc612e8464fdd27310150033d24c54af70fc3b1666ee1b097"
+        }
+      },
+      "resource_sample_interval_seconds": 0.25,
+      "cases": [
+        {
+          "run": "status400-chat0-r1",
+          "planned_status": 2000,
+          "scheduler_overrun_ms": 0.0,
+          "resources": {
+            "cpp": {
+              "cpu_percent_one_core": 15.8,
+              "peak_sampled_rss_kib": 11776
+            },
+            "agent": {
+              "cpu_percent_one_core": 0.2,
+              "peak_sampled_rss_kib": 46388
+            },
+            "load": {
+              "cpu_percent_one_core": 15.0,
+              "peak_sampled_rss_kib": 23436
+            }
+          },
+          "binary": "single",
+          "rate_status": 400,
+          "rate_chat": 0,
+          "status": {
+            "scheduled": 2000,
+            "launched": 2000,
+            "ok": 2000,
+            "goodput_qps": 400.0,
+            "p50_ms": 3.080181999962406,
+            "p95_ms": 4.40484099999594,
+            "p99_ms": 6.777090999946722,
+            "outcomes": {
+              "ok": 2000
+            }
+          }
+        },
+        {
+          "run": "status1000-chat0-r1",
+          "planned_status": 5000,
+          "scheduler_overrun_ms": 0.0,
+          "resources": {
+            "cpp": {
+              "cpu_percent_one_core": 21.6,
+              "peak_sampled_rss_kib": 12032
+            },
+            "agent": {
+              "cpu_percent_one_core": 0.0,
+              "peak_sampled_rss_kib": 46800
+            },
+            "load": {
+              "cpu_percent_one_core": 22.0,
+              "peak_sampled_rss_kib": 24204
+            }
+          },
+          "binary": "single",
+          "rate_status": 1000,
+          "rate_chat": 0,
+          "status": {
+            "scheduled": 5000,
+            "launched": 3242,
+            "ok": 3242,
+            "goodput_qps": 648.4,
+            "p50_ms": 146.7306999999778,
+            "p95_ms": 161.37351999998373,
+            "p99_ms": 170.7729029999996,
+            "outcomes": {
+              "client_drop": 1758,
+              "ok": 3242
+            }
+          }
+        },
+        {
+          "run": "status400-chat1-r1",
+          "planned_status": 2000,
+          "scheduler_overrun_ms": 0.0,
+          "resources": {
+            "cpp": {
+              "cpu_percent_one_core": 16.2,
+              "peak_sampled_rss_kib": 12544
+            },
+            "agent": {
+              "cpu_percent_one_core": 0.6,
+              "peak_sampled_rss_kib": 47560
+            },
+            "load": {
+              "cpu_percent_one_core": 15.0,
+              "peak_sampled_rss_kib": 24460
+            }
+          },
+          "binary": "single",
+          "rate_status": 400,
+          "rate_chat": 1,
+          "status": {
+            "scheduled": 2000,
+            "launched": 2000,
+            "ok": 2000,
+            "goodput_qps": 400.0,
+            "p50_ms": 3.155381999988549,
+            "p95_ms": 22.827584999959072,
+            "p99_ms": 39.704811999968115,
+            "outcomes": {
+              "ok": 2000
+            }
+          },
+          "chat": {
+            "scheduled": 5,
+            "launched": 5,
+            "ok": 5,
+            "goodput_qps": 1.0,
+            "p50_ms": 400.74354000000767,
+            "p95_ms": 405.6781419999993,
+            "p99_ms": 405.6781419999993,
+            "outcomes": {
+              "ok": 5
+            }
+          }
+        }
+      ]
+    },
+    "after": {
+      "time_utc": "2026-12-09T01:49:45.435123+00:00",
+      "host_cpu": "AMD Ryzen 7 H 255 w/ Radeon 780M Graphics",
+      "kernel": "6.6.114.1-microsoft-standard-WSL2",
+      "python": "3.10.12",
+      "connections": 48,
+      "warmup_seconds": 1,
+      "measurement_seconds": 5,
+      "repeats": 1,
+      "mixed_mock_delay_ms": 350,
+      "revision": null,
+      "trace_status": false,
+      "binaries": {
+        "single": {
+          "revision": null,
+          "sha256": "4d0379dd9870db98327c6d02aac3820bcf1fad37eacdc85184f61b86b95a89d8"
+        }
+      },
+      "resource_sample_interval_seconds": 0.25,
+      "cases": [
+        {
+          "run": "status400-chat0-r1",
+          "planned_status": 2000,
+          "scheduler_overrun_ms": 0.0,
+          "resources": {
+            "cpp": {
+              "cpu_percent_one_core": 9.8,
+              "peak_sampled_rss_kib": 12800
+            },
+            "agent": {
+              "cpu_percent_one_core": 0.4,
+              "peak_sampled_rss_kib": 46440
+            },
+            "load": {
+              "cpu_percent_one_core": 15.0,
+              "peak_sampled_rss_kib": 23348
+            }
+          },
+          "binary": "single",
+          "rate_status": 400,
+          "rate_chat": 0,
+          "status": {
+            "scheduled": 2000,
+            "launched": 2000,
+            "ok": 2000,
+            "goodput_qps": 400.0,
+            "p50_ms": 1.4354139999852578,
+            "p95_ms": 2.2073349999800485,
+            "p99_ms": 2.8761779999797454,
+            "outcomes": {
+              "ok": 2000
+            }
+          }
+        },
+        {
+          "run": "status1000-chat0-r1",
+          "planned_status": 5000,
+          "scheduler_overrun_ms": 0.0,
+          "resources": {
+            "cpp": {
+              "cpu_percent_one_core": 21.6,
+              "peak_sampled_rss_kib": 12800
+            },
+            "agent": {
+              "cpu_percent_one_core": 0.4,
+              "peak_sampled_rss_kib": 46592
+            },
+            "load": {
+              "cpu_percent_one_core": 27.8,
+              "peak_sampled_rss_kib": 24500
+            }
+          },
+          "binary": "single",
+          "rate_status": 1000,
+          "rate_chat": 0,
+          "status": {
+            "scheduled": 5000,
+            "launched": 5000,
+            "ok": 5000,
+            "goodput_qps": 1000.0,
+            "p50_ms": 1.22691999999347,
+            "p95_ms": 1.924438999992617,
+            "p99_ms": 2.4426409999875887,
+            "outcomes": {
+              "ok": 5000
+            }
+          }
+        },
+        {
+          "run": "status2000-chat0-r1",
+          "planned_status": 10000,
+          "scheduler_overrun_ms": 0.6126039999685418,
+          "resources": {
+            "cpp": {
+              "cpu_percent_one_core": 38.0,
+              "peak_sampled_rss_kib": 12800
+            },
+            "agent": {
+              "cpu_percent_one_core": 0.4,
+              "peak_sampled_rss_kib": 46996
+            },
+            "load": {
+              "cpu_percent_one_core": 43.6,
+              "peak_sampled_rss_kib": 26164
+            }
+          },
+          "binary": "single",
+          "rate_status": 2000,
+          "rate_chat": 0,
+          "status": {
+            "scheduled": 10000,
+            "launched": 9999,
+            "ok": 9999,
+            "goodput_qps": 1999.8,
+            "p50_ms": 0.9016980000069452,
+            "p95_ms": 1.942401000007976,
+            "p99_ms": 2.5596229999678144,
+            "outcomes": {
+              "ok": 9999,
+              "scheduler_late": 1
+            }
+          }
+        },
+        {
+          "run": "status400-chat1-r1",
+          "planned_status": 2000,
+          "scheduler_overrun_ms": 0.0,
+          "resources": {
+            "cpp": {
+              "cpu_percent_one_core": 9.8,
+              "peak_sampled_rss_kib": 13312
+            },
+            "agent": {
+              "cpu_percent_one_core": 0.6,
+              "peak_sampled_rss_kib": 47796
+            },
+            "load": {
+              "cpu_percent_one_core": 14.4,
+              "peak_sampled_rss_kib": 26164
+            }
+          },
+          "binary": "single",
+          "rate_status": 400,
+          "rate_chat": 1,
+          "status": {
+            "scheduled": 2000,
+            "launched": 2000,
+            "ok": 2000,
+            "goodput_qps": 400.0,
+            "p50_ms": 1.4248599999859834,
+            "p95_ms": 2.1851470000342488,
+            "p99_ms": 2.940339000019776,
+            "outcomes": {
+              "ok": 2000
+            }
+          },
+          "chat": {
+            "scheduled": 5,
+            "launched": 5,
+            "ok": 5,
+            "goodput_qps": 1.0,
+            "p50_ms": 357.2387010000284,
+            "p95_ms": 358.90329699998347,
+            "p99_ms": 358.90329699998347,
+            "outcomes": {
+              "ok": 5
+            }
+          }
+        }
+      ]
+    }
+  },
+  "two_lives_mixed": {
+    "before": {
+      "commit": "88382ba73dd97b67fd8ac5ec8902dc3b0c679df0",
+      "platform": "Linux-6.6.114.1-microsoft-standard-WSL2-x86_64-with-glibc2.35",
+      "cpu": "x86_64",
+      "world_seed": 42,
+      "cases": [
+        {
+          "players": 16,
+          "seconds": 9.04,
+          "qps": 50.5,
+          "operations": {
+            "dialogue": {
+              "attempts": 8,
+              "successes": 8,
+              "p95_ms": 1000.799,
+              "p99_ms": 1000.799,
+              "failures": {}
+            },
+            "movement": {
+              "attempts": 240,
+              "successes": 240,
+              "p95_ms": 1093.677,
+              "p99_ms": 1099.474,
+              "failures": {}
+            },
+            "snapshot": {
+              "attempts": 112,
+              "successes": 112,
+              "p95_ms": 1084.161,
+              "p99_ms": 1086.929,
+              "failures": {}
+            },
+            "sparring": {
+              "attempts": 96,
+              "successes": 96,
+              "p95_ms": 1084.585,
+              "p99_ms": 1091.851,
+              "failures": {}
+            }
+          },
+          "largest_peer_snapshot": 12,
+          "world_command_p99_us": 31726,
+          "cpu_one_core_pct": 11.2,
+          "rss_end_mib": 13.2
+        },
+        {
+          "players": 64,
+          "seconds": 34.16,
+          "qps": 53.4,
+          "operations": {
+            "dialogue": {
+              "attempts": 32,
+              "successes": 32,
+              "p95_ms": 4966.759,
+              "p99_ms": 5031.787,
+              "failures": {}
+            },
+            "movement": {
+              "attempts": 960,
+              "successes": 960,
+              "p95_ms": 24598.995,
+              "p99_ms": 25413.276,
+              "failures": {}
+            },
+            "snapshot": {
+              "attempts": 448,
+              "successes": 448,
+              "p95_ms": 25922.522,
+              "p99_ms": 26117.899,
+              "failures": {}
+            },
+            "sparring": {
+              "attempts": 384,
+              "successes": 384,
+              "p95_ms": 24555.416,
+              "p99_ms": 25382.679,
+              "failures": {}
+            }
+          },
+          "largest_peer_snapshot": 12,
+          "world_command_p99_us": 27080,
+          "cpu_one_core_pct": 11.8,
+          "rss_end_mib": 14.2
+        },
+        {
+          "players": 80,
+          "seconds": 38.78,
+          "qps": 58.8,
+          "operations": {
+            "dialogue": {
+              "attempts": 40,
+              "successes": 0,
+              "p95_ms": 383.135,
+              "p99_ms": 1673.647,
+              "failures": {
+                "busy": 40
+              }
+            },
+            "movement": {
+              "attempts": 1200,
+              "successes": 1054,
+              "p95_ms": 28719.579,
+              "p99_ms": 29857.194,
+              "failures": {
+                "busy": 146
+              }
+            },
+            "snapshot": {
+              "attempts": 560,
+              "successes": 507,
+              "p95_ms": 30469.193,
+              "p99_ms": 30729.644,
+              "failures": {
+                "busy": 53
+              }
+            },
+            "sparring": {
+              "attempts": 480,
+              "successes": 473,
+              "p95_ms": 28854.374,
+              "p99_ms": 29843.433,
+              "failures": {
+                "busy": 7
+              }
+            }
+          },
+          "largest_peer_snapshot": 12,
+          "world_command_p99_us": 28819,
+          "cpu_one_core_pct": 11.5,
+          "rss_end_mib": 14.5
+        }
+      ],
+      "workload": "paced mixed operations; one in eight players requests 350 ms Mock dialogue"
+    },
+    "after": {
+      "commit": "243aec15b42723c20364f27b676dca5f3d418aba",
+      "platform": "Linux-6.6.114.1-microsoft-standard-WSL2-x86_64-with-glibc2.35",
+      "cpu": "x86_64",
+      "world_seed": 42,
+      "cases": [
+        {
+          "players": 16,
+          "seconds": 7.99,
+          "qps": 57.1,
+          "operations": {
+            "dialogue": {
+              "attempts": 8,
+              "successes": 8,
+              "p95_ms": 376.392,
+              "p99_ms": 376.392,
+              "failures": {}
+            },
+            "movement": {
+              "attempts": 240,
+              "successes": 240,
+              "p95_ms": 8.557,
+              "p99_ms": 15.637,
+              "failures": {}
+            },
+            "snapshot": {
+              "attempts": 112,
+              "successes": 112,
+              "p95_ms": 4.24,
+              "p99_ms": 4.936,
+              "failures": {}
+            },
+            "sparring": {
+              "attempts": 96,
+              "successes": 96,
+              "p95_ms": 10.115,
+              "p99_ms": 36.863,
+              "failures": {}
+            }
+          },
+          "largest_peer_snapshot": 12,
+          "world_command_p99_us": 9446,
+          "cpu_one_core_pct": 6.3,
+          "rss_end_mib": 13.1
+        },
+        {
+          "players": 64,
+          "seconds": 8.49,
+          "qps": 214.9,
+          "operations": {
+            "dialogue": {
+              "attempts": 32,
+              "successes": 32,
+              "p95_ms": 1104.558,
+              "p99_ms": 1121.663,
+              "failures": {}
+            },
+            "movement": {
+              "attempts": 960,
+              "successes": 960,
+              "p95_ms": 463.894,
+              "p99_ms": 609.311,
+              "failures": {}
+            },
+            "snapshot": {
+              "attempts": 448,
+              "successes": 448,
+              "p95_ms": 566.521,
+              "p99_ms": 619.691,
+              "failures": {}
+            },
+            "sparring": {
+              "attempts": 384,
+              "successes": 384,
+              "p95_ms": 461.469,
+              "p99_ms": 605.329,
+              "failures": {}
+            }
+          },
+          "largest_peer_snapshot": 12,
+          "world_command_p99_us": 9158,
+          "cpu_one_core_pct": 18.6,
+          "rss_end_mib": 15.1
+        },
+        {
+          "players": 80,
+          "seconds": 11.3,
+          "qps": 201.8,
+          "operations": {
+            "dialogue": {
+              "attempts": 40,
+              "successes": 40,
+              "p95_ms": 1302.324,
+              "p99_ms": 1341.091,
+              "failures": {}
+            },
+            "movement": {
+              "attempts": 1200,
+              "successes": 1200,
+              "p95_ms": 3103.933,
+              "p99_ms": 3385.095,
+              "failures": {}
+            },
+            "snapshot": {
+              "attempts": 560,
+              "successes": 560,
+              "p95_ms": 3366.342,
+              "p99_ms": 3407.649,
+              "failures": {}
+            },
+            "sparring": {
+              "attempts": 480,
+              "successes": 480,
+              "p95_ms": 3091.449,
+              "p99_ms": 3377.521,
+              "failures": {}
+            }
+          },
+          "largest_peer_snapshot": 12,
+          "world_command_p99_us": 10287,
+          "cpu_one_core_pct": 17.7,
+          "rss_end_mib": 15.8
+        },
+        {
+          "players": 96,
+          "seconds": 13.94,
+          "qps": 196.2,
+          "operations": {
+            "dialogue": {
+              "attempts": 48,
+              "successes": 48,
+              "p95_ms": 1498.026,
+              "p99_ms": 1528.611,
+              "failures": {}
+            },
+            "movement": {
+              "attempts": 1440,
+              "successes": 1440,
+              "p95_ms": 5639.317,
+              "p99_ms": 5994.317,
+              "failures": {}
+            },
+            "snapshot": {
+              "attempts": 672,
+              "successes": 672,
+              "p95_ms": 6001.124,
+              "p99_ms": 6035.917,
+              "failures": {}
+            },
+            "sparring": {
+              "attempts": 576,
+              "successes": 576,
+              "p95_ms": 5633.044,
+              "p99_ms": 5989.131,
+              "failures": {}
+            }
+          },
+          "largest_peer_snapshot": 12,
+          "world_command_p99_us": 10109,
+          "cpu_one_core_pct": 17.4,
+          "rss_end_mib": 15.8
+        }
+      ],
+      "workload": "paced mixed operations; one in eight players requests 350 ms Mock dialogue"
+    }
+  }
+}

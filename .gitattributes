@@ -7,3 +7,5 @@
 *.import text eol=lf
 *.png binary
 client/certificates/godot-ca-certificates.crt -text
+client/** linguist-vendored
+benchmarks/runs/** linguist-generated

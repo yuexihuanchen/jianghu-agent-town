@@ -1,14 +1,21 @@
-# 终南山 · 江湖轮回
+# 终南山 · 江湖轮回（C++17 权威游戏与 AI Agent 网关服务端）
 
-**C++17 服务端项目。** Linux 使用 epoll Reactor，Windows 和 macOS 使用 Boost.Asio。C++ 负责会话、超时、权威状态、武器归属、SQLite 事务和幂等重放。Godot 客户端负责呈现，Python Agent 通过有界 gRPC 队列提供 NPC 对话。
+[![C++ Server CI](https://github.com/yuexihuanchen/jianghu-agent-town/actions/workflows/ci.yml/badge.svg)](https://github.com/yuexihuanchen/jianghu-agent-town/actions/workflows/ci.yml)
+![C++17](https://img.shields.io/badge/C%2B%2B-17-00599C?logo=cplusplus)
+![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
 
-本分支提供双人像素玩法。准备下文列出的依赖后，从项目根目录运行 `python -m jianghu --two-lives`，会打开两个连接同一世界的窗口。也可以在可信局域网创建并加入世界。见[多人试玩与存档说明](docs/two-lives-play.md)。
+**C++17 跨平台高并发权威服务端 + 异步 gRPC AI Agent 网关原型。** Linux 采用原生 `epoll + eventfd + signalfd` Reactor，Windows/macOS 复用同一核心状态机对接 `Boost.Asio`；C++ 端负责零拷贝协议帧解析、会话与单 IP 连接限流、超时提交门闩（`RequestControl`）、SQLite WAL 读写分离事务、FK 安全幂等重放、AOI 主动事件推送与工具权限裁决；Python Agent 通过非阻塞 `grpc::CompletionQueue` 提供 NPC 自由对话与结构化工具提议；Godot 4 负责 2D 呈现。
 
-[江湖轮回多人玩法](#江湖轮回多人玩法) · [C++ 服务端实现](#服务端实现) · [GitHub 默认分支](https://github.com/yuexihuanchen/jianghu-agent-town/tree/main) · [原版 Windows 试玩包](#windows-试玩包)
+- **C++17 架构与性能优化详述**：[docs/architecture-cpp.md](docs/architecture-cpp.md) · [优化前后原始压测数据](benchmarks/runs/cpp-upgrade-linux-before-after.json)
+- **核心亮点一览**：
+  - **跨平台 Reactor + 边界防护**：零拷贝 `ByteBuffer`、`EPOLLRDHUP` 半关闭尾帧排空、`idle_fd_` 抵御 `EMFILE`、单 IP 限流与背压丢弃式 AOI `push_event()`。
+  - **SQLite WAL + 语句缓存 + 读写分离**：只读连接池 `ReadPool` 与单写线程隔离、`CachedStatement` 预编译复用、稳态 `look` 快照零写盘；400 QPS 叠加慢聊天 P99 从 **39.70 ms → 2.94 ms（-92.6%）**，1,000 QPS 从 **648 QPS / 170.8 ms / 1,758 丢弃 → 1,000 QPS / 2.44 ms / 0 丢弃**，2,000 QPS 稳定达 **1,999.8 QPS（P99 2.56 ms）**。
+  - **异步 gRPC `CompletionQueue` + `TryCancel()` 取消传播**：单 CQ 线程驱动 64 并发在途 RPC，80/96 人混合压测对话成功率从 **0/40（100% `busy`）→ 40/40、48/48（0 失败）**，16 人移动/快照 P99 分别提速 **70× / 220×**。
+  - **模块化领域设计与质量门禁**：拆解单体服务为 `world_config` / `idempotency_store`（Schema v5 自动裁剪）/ `single_player_service` / `multiplayer_world`；补齐 6 套 C++ 单元测试（29 用例）、**ASan+LSan+UBSan（6/6 零泄漏）**、**TSan（6/6 零数据竞争）**、GitHub Actions CI 与 Docker 一键复现。
 
-从全真教内院起步的 2D 武侠原型。玩家穿越成断臂前的杨过，可以在行旅手札填写或修改江湖化名，可随师父和师兄学重阳剑法，也可直接走出山门，沿驿道前往活死人墓或山下市街，也可从市集探访华山、绝情谷、襄阳和桃花岛。Godot 负责行走与切磋，C++ 服务端维护成长、出山和档案，Python Agent 负责当地人物对话、个别见闻和工具调用提议。默认使用离线 Mock，下载源码后可以在本机试玩，无需模型密钥。
+[C++ 服务端架构与压测](#服务端实现) · [江湖轮回多人玩法](#江湖轮回多人玩法) · [本地运行](#本地运行) · [Windows 试玩包](#windows-试玩包) · [使用自己的 AI 模型](#使用自己的-ai-模型) · [存档与验收](#存档与验收)
 
-[Windows 试玩包](#windows-试玩包) · [本地运行](#本地运行) · [使用自己的 AI 模型](#使用自己的-ai-模型) · [试玩流程](#试玩流程) · [服务端实现](#服务端实现) · [性能与模型评测](#性能与模型评测) · [存档与验收](#存档与验收)
+本仓库同时提供双人像素共享世界玩法（`python -m jianghu --two-lives`，支持局域网联机，见[多人试玩与存档说明](docs/two-lives-play.md)）与五章单人剧情入口（`python -m jianghu`），默认使用离线 Mock，无需模型密钥即可在本机完整体验。
 
 ## Windows 试玩包
 
@@ -61,15 +68,17 @@
 ## 服务端实现
 
 ```text
-Godot ── TCP 长度帧 ── C++17 Reactor
-                        ├─ 有界 RPC 工作队列 ── gRPC / Protobuf ── Python Agent
-                        └─ 独立数据库队列 ── SQLite
+Godot / TCP ── 4B 长度帧 (支持 Push) ── C++17 Reactor (epoll / Boost.Asio + ByteBuffer)
+                                         ├─ ReadPool (db_read_, 2 线程) ── SQLite WAL 只读快照
+                                         ├─ Single Writer (db_, 1 线程) ── SQLite WAL 事务 / 幂等重放
+                                         └─ Async gRPC CompletionQueue  ── Python Agent (32w/64c)
 ```
 
-### C++17
+### C++17 核心模块（详述见 [docs/architecture-cpp.md](docs/architecture-cpp.md)）
 
-- **Reactor 与跨平台 I/O**。Linux 使用 LT epoll 和 eventfd，Windows 和 macOS 使用 Boost.Asio 接入共享 Reactor 核心。核心处理 TCP 长度帧解析、收发缓冲、请求截止时间和非阻塞回写。RPC 与数据库操作交给有界队列，避免慢调用阻塞网络事件循环。[Reactor 核心](server/src/reactor_core.cpp) · [epoll](server/src/reactor.cpp) · [Boost.Asio](server/src/reactor_portable.cpp)
-- **权威状态、事务和重放**。服务端校验场景邻接、修习、传功条件和委托步骤。SQLite 以玩家 ID 区分同名档案，并在事务内保存状态、交付记录和请求结果。断线重发可按请求 ID 重放，换请求 ID 重复交付也只奖励一次。旧库通过版本迁移保留原凭证、试帖和古墓落点。[存档与请求处理](server/src/quest.cpp)
+- **Reactor、零拷贝缓冲与连接防护**。Linux 使用 `epoll + eventfd + signalfd + idle_fd_`（优雅抵御 `EMFILE`/`ENFILE` 并在 `EPOLLRDHUP` 半关闭时排空尾帧），Windows/macOS 通过 `Boost.Asio` 适配同一 `ReactorPlatform` 接口；收发缓冲采用读写指针 `ByteBuffer`，支持单 IP 连接上限防护与背压丢弃式 AOI 主动推送。[ByteBuffer](server/src/byte_buffer.cpp) · [Reactor 核心](server/src/reactor_core.cpp) · [epoll](server/src/reactor.cpp) · [Boost.Asio](server/src/reactor_portable.cpp)
+- **SQLite WAL 读写分离、权威状态与幂等裁剪**。引入 `DbConnection`（WAL + `synchronous=NORMAL` + 可重入 `CachedStatement` 预编译缓存）与 `ReadPool` 只读连接池；将领域逻辑拆分为 `world_config`（外置 `data/world_config.json`）、`idempotency_store`（Schema v5 FK 安全自动裁剪）、`single_player_service` 与 `multiplayer_world`（稳态 `look` 零写盘快路径 + AOI 推送）。[存储层](server/src/db_connection.cpp) · [幂等存储](server/src/idempotency_store.cpp) · [多人世界](server/src/multiplayer_world.cpp)
+- **异步 gRPC 与可观测性**。`AgentClient` 基于 `grpc::CompletionQueue` 单线程驱动 64 并发非阻塞 RPC，通过 `RequestControl::on_cancel()` 将客户端断线、请求超时与停机信号实时传播至 `grpc::ClientContext::TryCancel()`；配合防换行注入结构化日志 `Logger` 与无锁原子指标 `ServerMetrics`（回环 `op: "metrics"`）。[异步 gRPC](server/src/agent_client.cpp) · [日志](server/src/logger.hpp) · [指标](server/src/metrics.hpp)
 
 ### AI Agent
 
@@ -78,15 +87,20 @@ Godot ── TCP 长度帧 ── C++17 Reactor
 
 ## 性能与模型评测
 
-合并版在同一台 Windows 机器上，以 16 个模拟客户端交叉复测合并前后版本。移动、快照、切磋和 350 ms Mock 对话混合运行，每版三轮共 2,052 次请求均成功，吞吐为 57.0–57.1 QPS。移动 P99 的三轮中位数由 15.88 ms 变为 16.50 ms，合并版最高一轮为 31.13 ms。此处是短时多人负载，下面的 WSL2 状态查询是另一组历史实验。[原始对照记录](benchmarks/runs/jianghu-story-integration-windows.json)
+### WSL2 Linux Release 优化前后同机对比（2026-12-09，[原始 JSON](benchmarks/runs/cpp-upgrade-linux-before-after.json)）
 
-| 场景 | 已记录结果 |
-|---|---|
-| WSL2 状态查询 | 2026-11-26 全真学艺养成阶段的 Release 构建，48 条长连接，三轮 **9,600/9,600** 成功，**400 QPS**，P95 **3.22–3.30 ms**，P99 **3.74–3.78 ms**。统计含客户端排队。 |
-| 状态查询与慢 Agent 并行 | 同负载叠加每秒一次 350 ms Mock 对话，状态查询 **400 QPS**，P95 **3.61–4.07 ms**，P99 **15.33–16.86 ms**。分段计时将混合负载尾延迟定位到共享数据库工作线程的排队段。 |
-| 本机模型评测 | Qwen2.5 1.5B 在 Windows CPU 上 **58/60** 次输出格式有效，合法输出 P95 **1.78 秒**。查进度工具选择 **0/12**，发帖工具选择 **0/3**，试玩默认使用 Mock。 |
+| 压测场景 | 优化前 (`88382ba`) | 优化后 (`243aec1`) | 提升 |
+|---|---:|---:|---|
+| 400 QPS 纯状态 (`load.py`) | 400.0 QPS，P99 **6.78 ms** | 400.0 QPS，P99 **2.88 ms** | P99 **-57.5%** |
+| 400 QPS + 1/s 慢聊天 350ms (`load.py`) | 400.0 QPS，P99 **39.70 ms** | 400.0 QPS，P99 **2.94 ms** | P99 **-92.6%（13.5× 降低）** |
+| 1,000 QPS 状态查询 (`load.py`) | 648.4 QPS，P99 **170.77 ms**（丢弃 1,758） | **1,000.0 QPS**，P99 **2.44 ms**（**0 丢弃**） | P99 **70× 降低** |
+| 2,000 QPS 状态查询 (`load.py`) | *（648 QPS 饱和）* | **1,999.8 QPS**，P99 **2.56 ms** | 吞吐上限 **>3.08×** |
+| 16 人多人混合 (`two-lives.py`) | 50.5 QPS，移动 P99 **1,099.5 ms**，快照 **1,086.9 ms** | **57.1 QPS**，移动 P99 **15.6 ms**，快照 **4.9 ms** | 移动 **70×**、快照 **220×** 提速 |
+| 64 人多人混合 (`two-lives.py`) | 53.4 QPS，移动 P99 **25,413 ms** | **214.9 QPS**，移动 P99 **609.3 ms** | 吞吐 **4.02×**，移动 **41.7×** 提速 |
+| 80 / 96 人多人混合 (`two-lives.py`) | 80 人 58.8 QPS，对话 **0/40（100% `busy`）**，246 次失败 | **201.8 / 196.2 QPS**，对话 **40/40、48/48（100%）**，**0 失败** | 对话 **0% → 100%**，零拒绝 |
+| 本机模型评测 (`Qwen2.5 1.5B`) | Windows CPU **58/60** 格式合法，P95 **1.78 秒**，原生工具选择 **0/15** | 保持离线 Mock 默认 + 显式意图工具流兜底 | 规避小模型工具调用幻觉 |
 
-[方法、测试范围、原始记录和复现命令](benchmarks/README.md)
+[压测方法、历史基线与复现命令](benchmarks/README.md) · [C++ 架构与 Sanitizer 验收](docs/architecture-cpp.md)
 
 ## 本地运行
 
