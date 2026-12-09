@@ -1,8 +1,8 @@
 config_version=5
 
 [application]
-config/name="终南山·古墓试帖"
-run/main_scene="res://main.tscn"
+config/name="终南山·江湖轮回"
+run/main_scene="res://two_lives.tscn"
 config/features=PackedStringArray("4.5", "GL Compatibility")
 
 [display]

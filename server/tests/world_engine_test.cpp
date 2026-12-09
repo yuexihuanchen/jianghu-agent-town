@@ -373,4 +373,76 @@ TEST(WorldEngineTest, SchemaV4MigratesToV5PreservingExistingRequests) {
     EXPECT_EQ(replayed->value("stage", ""), "taught");
 }
 
+TEST(WorldEngineTest, ArbitraryMultiplayerSnapshotAndPeerLeftPush) {
+    Quest world(":memory:", 42);
+    std::vector<std::int64_t> ids;
+    std::vector<std::shared_ptr<std::atomic<std::int64_t>>> closed_flags;
+    for (int i = 0; i < 4; ++i) {
+        const auto g = world.guest();
+        ASSERT_TRUE(g.value("ok", false));
+        const auto pid = world.resume(g.at("token").get<std::string>());
+        ASSERT_TRUE(pid.has_value());
+        ids.push_back(*pid);
+        closed_flags.push_back(std::make_shared<std::atomic<std::int64_t>>(0));
+    }
+
+    // All 4 players enter courtyard.
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+        const auto snap = world.life(ids[i], i + 1, "init-" + std::to_string(i),
+                                     {{"verb", "look"}, {"life", 1}}, nullptr, closed_flags[i]);
+        ASSERT_TRUE(snap.value("ok", false));
+        EXPECT_EQ(snap.at("self_id").get<std::int64_t>(), ids[i]);
+    }
+
+    // Player 0 sees 3 peers in courtyard and online_count == 4, with life & age metadata.
+    const auto look0 = world.life(ids[0], 1, "look-all", {{"verb", "look"}, {"life", 1}}, nullptr, closed_flags[0]);
+    ASSERT_TRUE(look0.value("ok", false));
+    EXPECT_EQ(look0.at("self_id").get<std::int64_t>(), ids[0]);
+    EXPECT_EQ(look0.at("online_count").get<std::size_t>(), 4u);
+    ASSERT_EQ(look0.at("peers").size(), 3u);
+    for (const auto& peer : look0.at("peers")) {
+        EXPECT_EQ(peer.at("life").get<std::int64_t>(), 1);
+        EXPECT_EQ(peer.at("age").get<std::int64_t>(), 15);
+    }
+
+    // Move player 3 to trail first.
+    ASSERT_TRUE(world.life(ids[3], 4, "p3-trail", {{"verb", "trail"}, {"life", 1}}, nullptr, closed_flags[3]).value("ok", false));
+
+    // Move player 2 from courtyard -> trail and collect AOI pushes.
+    std::vector<PeerPush> pushes;
+    const auto move2 = world.life(ids[2], 3, "p2-trail", {{"verb", "trail"}, {"life", 1}}, nullptr, closed_flags[2], &pushes);
+    ASSERT_TRUE(move2.value("ok", false));
+    EXPECT_EQ(move2.at("online_count").get<std::size_t>(), 4u);
+
+    int left_pushes = 0;
+    int entered_pushes = 0;
+    for (const auto& push : pushes) {
+        const auto ev = push.event.at("event").get<std::string>();
+        if (ev == "peer_left") {
+            EXPECT_EQ(push.event.at("scene").get<std::string>(), "courtyard");
+            EXPECT_EQ(push.event.at("actor_id").get<std::int64_t>(), ids[2]);
+            EXPECT_TRUE(push.connection == 1u || push.connection == 2u);
+            ++left_pushes;
+        } else if (ev == "peer_entered") {
+            EXPECT_EQ(push.event.at("scene").get<std::string>(), "trail");
+            EXPECT_EQ(push.event.at("actor_id").get<std::int64_t>(), ids[2]);
+            EXPECT_EQ(push.event.at("life").get<std::int64_t>(), 1);
+            EXPECT_EQ(push.event.at("age").get<std::int64_t>(), 15);
+            EXPECT_EQ(push.connection, 4u);
+            ++entered_pushes;
+        }
+    }
+    EXPECT_EQ(left_pushes, 2);
+    EXPECT_EQ(entered_pushes, 1);
+
+    // Disconnect player 3 and verify online_count drops to 3.
+    const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                            std::chrono::steady_clock::now().time_since_epoch())
+                            .count();
+    closed_flags[3]->store(now_ms);
+    const auto after_drop = world.life(ids[0], 1, "look-after-drop", {{"verb", "look"}, {"life", 1}}, nullptr, closed_flags[0]);
+    ASSERT_TRUE(after_drop.value("ok", false));
+    EXPECT_EQ(after_drop.at("online_count").get<std::size_t>(), 3u);
+}
+
 }  // namespace

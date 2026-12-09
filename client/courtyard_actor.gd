@@ -29,6 +29,8 @@ var moving := false
 var action := "idle"
 var visual_scale := 1.0
 var highlighted := false
+var peer_ring := false
+var name_tag := ""
 
 var walk_phase := 0.0
 var pose_clock := 0.0
@@ -86,8 +88,10 @@ func _process(delta: float) -> void:
 func _draw() -> void:
 	draw_set_transform(Vector2.ZERO, 0, Vector2(visual_scale, visual_scale * 0.36))
 	draw_circle(Vector2.ZERO, 18, Color("#1d211d7d"))
-	if highlighted or role == "player":
+	if highlighted or (role == "player" and not peer_ring):
 		draw_arc(Vector2.ZERO, 20, 0, TAU, 30, Color("#d0d9a5"), 1.6, true)
+	elif peer_ring:
+		draw_arc(Vector2.ZERO, 19, 0, TAU, 30, Color("#88c9be99"), 1.4, true)
 
 	var side := -1.0 if facing.x < -0.2 else 1.0
 	var stride := sin(walk_phase)
@@ -124,6 +128,13 @@ func _draw() -> void:
 	draw_set_transform(Vector2.ZERO, 0, Vector2.ONE * visual_scale)
 	draw_action(side)
 	if not beacon.is_empty(): draw_beacon(Vector2.ZERO)
+	if not name_tag.is_empty():
+		draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
+		var font := ThemeDB.fallback_font
+		var text_size := font.get_string_size(name_tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 14)
+		var tag_pos := Vector2(-text_size.x / 2.0, -82.0 * visual_scale)
+		draw_rect(Rect2(tag_pos + Vector2(-6, -14), Vector2(text_size.x + 12, 19)), Color("#152124cc"))
+		draw_string(font, tag_pos, name_tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color("#d9efe9"))
 
 
 func draw_action(side: float) -> void:

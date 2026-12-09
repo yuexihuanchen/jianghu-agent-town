@@ -48,6 +48,7 @@ private:
         std::int64_t tile;
         std::string name;
         std::int64_t life;
+        std::int64_t age;
         std::string weapon;
     };
 

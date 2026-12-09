@@ -123,6 +123,7 @@ func _ready() -> void:
 	get_viewport().size_changed.connect(fit_stage)
 	fit_stage()
 	add_child(wire)
+	wire.event_received.connect(_on_wire_event)
 	if "--verify-peer" in OS.get_cmdline_user_args(): print("peer test ready")
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--port="): wire.port = int(arg.trim_prefix("--port="))
@@ -133,9 +134,9 @@ func _ready() -> void:
 	chapter_title.position = Vector2(28,20)
 	chapter_title.add_theme_font_size_override("font_size",28)
 	add_child(chapter_title)
-	status.position = Vector2(1000,24)
+	status.position = Vector2(880,24)
 	status.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	status.size.x = 400
+	status.size.x = 520
 	status.add_theme_font_size_override("font_size",20)
 	add_child(status)
 	setup_dialogue()
@@ -421,6 +422,67 @@ func rename_actor(value: String) -> void:
 	say("化名已记下" if reply.get("ok") else "化名未保存")
 	busy = false
 
+func appearance_for(life_num: int, age_num: int) -> String:
+	if life_num == 1: return "player"
+	return "child" if age_num < 13 else "traveller"
+
+func rebuild_peer_targets() -> void:
+	if state.is_empty(): return
+	target_tiles = {"self": float(state.tile)}
+	for peer in state.get("peers", []):
+		target_tiles["peer_%d" % int(peer.id)] = float(peer.tile)
+	spread_crowd(int(state.get("self_id", 0)))
+	for id in drawn_tiles.keys():
+		if not target_tiles.has(id):
+			drawn_tiles.erase(id)
+	for id in drawn_offsets.keys():
+		if not target_tiles.has(id):
+			drawn_offsets.erase(id)
+	for id in target_tiles:
+		if not drawn_tiles.has(id):
+			drawn_tiles[id] = target_tiles[id]
+
+func _on_wire_event(event: Dictionary) -> void:
+	if state.is_empty(): return
+	var kind := str(event.get("event", ""))
+	var ev_scene := str(event.get("scene", ""))
+	if ev_scene != str(state.get("scene", "")):
+		return
+	if kind == "peer_siege":
+		if not busy: refresh()
+		return
+	var actor_id := int(event.get("actor_id", 0))
+	if actor_id <= 0 or actor_id == int(state.get("self_id", 0)):
+		return
+	var peers: Array = state.get("peers", []).duplicate()
+	if kind == "peer_left":
+		peers = peers.filter(func(p: Dictionary) -> bool: return int(p.id) != actor_id)
+		state["peers"] = peers
+		rebuild_peer_targets()
+		queue_redraw()
+		return
+	if kind in ["peer_moved", "peer_entered", "peer_weapon"]:
+		var peer_tile := int(event.get("tile", 2))
+		var updated := {
+			"id": actor_id,
+			"name": str(event.get("name", "")),
+			"tile": peer_tile,
+			"weapon": str(event.get("weapon", "")),
+			"life": int(event.get("life", 1)),
+			"age": int(event.get("age", 15)),
+		}
+		var replaced := false
+		for i in peers.size():
+			if int(peers[i].id) == actor_id:
+				peers[i] = updated
+				replaced = true
+				break
+		if not replaced and absi(peer_tile - int(state.tile)) <= 2:
+			peers.append(updated)
+		state["peers"] = peers
+		rebuild_peer_targets()
+		queue_redraw()
+
 func refresh() -> void:
 	await act("look")
 
@@ -455,20 +517,10 @@ func act(verb: String) -> void:
 				reaction_until = Time.get_ticks_msec()+1100
 			if state.get("scene") != reply.scene or state.get("life") != reply.life:
 				drawn_tiles.clear()
-			target_tiles = {"self": float(reply.tile)}
-			for peer in reply.peers:
-				target_tiles["peer_%d" % int(peer.id)] = float(peer.tile)
-			spread_crowd(int(reply.get("self_id",0)))
-			for id in drawn_tiles.keys():
-				if not target_tiles.has(id):
-					drawn_tiles.erase(id)
-			for id in drawn_offsets.keys():
-				if not target_tiles.has(id): drawn_offsets.erase(id)
-			for id in target_tiles:
-				if not drawn_tiles.has(id): drawn_tiles[id] = target_tiles[id]
 			if state.get("tile") != reply.tile or state.get("scene") != reply.scene:
 				selection = 0
 			state = reply
+			rebuild_peer_targets()
 			if verb != "look" and not str(reply.message).is_empty():
 				say(str(reply.message),"孙婆婆" if verb=="greet_sun" and state.get("rescue")=="saved" else "")
 			render_state()
@@ -759,7 +811,8 @@ func render_state() -> void:
 		else:
 			background = TrailArt.texture_for(scene) if Journeys.PLACES.has(scene) else MAPS[kind]
 		background_scene = scene
-	status.text = "%s    ❧ %d    ◉ %d" % ["♥".repeat(int(state.hp)),int(state.herbs),int(state.coins)]
+	var online := maxi(1, int(state.get("online_count", 1 + state.get("peers", []).size())))
+	status.text = "在线 %d 人    %s    ❧ %d    ◉ %d" % [online, "♥".repeat(int(state.hp)), int(state.herbs), int(state.coins)]
 	if scene=="city_wall":
 		var siege: Dictionary = state.siege
 		match str(siege.phase):
@@ -837,11 +890,16 @@ func _unhandled_input(event: InputEvent) -> void:
 			"%s · 体力 %d/2" % ["初学" if practiced else "未入门",int(state.hp)]]
 	elif str(picked).begins_with("peer_"):
 		var name := "同游者"
+		var p_life := 1
+		var p_age := 15
 		for peer in state.peers:
-			if picked == "peer_%d" % int(peer.id) and not str(peer.name).is_empty():
-				name = str(peer.name)
+			if picked == "peer_%d" % int(peer.id):
+				if not str(peer.name).is_empty():
+					name = str(peer.name)
+				p_life = int(peer.get("life", 1))
+				p_age = int(peer.get("age", 15))
 				break
-		profile = [name,"在线玩家","与你同游终南山。","未公开","未公开","未公开"]
+		profile = [name,"在线玩家","第 %d 世 · %d 岁，与你同游终南山。" % [p_life, p_age],"未公开","未公开","未公开"]
 	if not profile.is_empty():
 		character_card.show_person(appearance,profile)
 		get_viewport().set_input_as_handled()
@@ -886,10 +944,14 @@ func spread_crowd(self_id: int) -> void:
 			crowd_offsets[group[index]] = Vector2((index%5-(row_count-1)/2.0)*36,(row-(rows-1)/2.0)*30)
 
 func _process(delta: float) -> void:
+	wire.poll_events()
 	if state.is_empty(): return
 	var scene := str(state.scene)
 	var route := scene_route(scene)
 	var present := target_tiles.duplicate()
+	var peer_by_key := {}
+	for peer in state.get("peers", []):
+		peer_by_key["peer_%d" % int(peer.id)] = peer
 	for id in target_tiles:
 		var moving: bool = drawn_tiles[id] != target_tiles[id]
 		drawn_tiles[id] = move_toward(float(drawn_tiles[id]),float(target_tiles[id]),7.0*delta)
@@ -898,8 +960,15 @@ func _process(delta: float) -> void:
 		var controlled: bool = id == "self"
 		var appearance := "visitor"
 		if controlled:
-			appearance = "player" if int(state.life)==1 else ("child" if int(state.age)<13 else "traveller")
+			appearance = appearance_for(int(state.life), int(state.age))
+		elif peer_by_key.has(id):
+			var peer_info: Dictionary = peer_by_key[id]
+			if peer_info.has("life") or peer_info.has("age"):
+				appearance = appearance_for(int(peer_info.get("life", 1)), int(peer_info.get("age", 15)))
 		show_actor(id,appearance,route_position(route,drawn_tiles[id])+drawn_offsets[id],moving,controlled)
+		if actor_nodes.has(id):
+			actor_nodes[id].peer_ring = not controlled
+			actor_nodes[id].name_tag = "" if controlled else str(peer_by_key.get(id, {}).get("name", ""))
 	var locals := {
 		"courtyard":[["instructor",route[0]],["senior",route[2]],["disciple",route[4]]],
 		"market":[["merchant",route[3]],["porter",route[2]],["tea_keeper",route[3]+Vector2(-60,-42)],["wheel_master",route[3]+Vector2(100,-25)]],
@@ -936,7 +1005,8 @@ func _process(delta: float) -> void:
 			if weapon.equipped: actor_nodes["self"].held_weapon = weapon.id
 	for peer in state.peers:
 		var id := "peer_%d" % int(peer.id)
-		actor_nodes[id].held_weapon = peer.get("weapon","")
+		if actor_nodes.has(id):
+			actor_nodes[id].held_weapon = peer.get("weapon","")
 	for id in locals.get(scene,[]):
 		actor_nodes[id[0]].action = "idle"
 	if Journeys.PLACES.has(scene):

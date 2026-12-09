@@ -41,6 +41,10 @@ std::string resolve_display_name(const std::string& raw_name, std::int64_t gener
     return raw_name.empty() ? (generation == 1 ? "杨过" : "一位旅人") : raw_name;
 }
 
+std::int64_t compute_age(std::int64_t generation, std::int64_t lived) {
+    return (generation == 1 ? 15 : 7) + lived / 60000;
+}
+
 bool dwelling(std::string_view scene) {
     return scene == "village_lane" ||
            std::find(home_yards.begin(), home_yards.end(), scene) != home_yards.end() ||
@@ -217,11 +221,14 @@ Json MultiplayerWorld::finish_life_chat(std::int64_t player, const std::string& 
 
 Json MultiplayerWorld::build_life_snapshot(std::int64_t id, const LifeSnapshot& snap, std::string& equipped_weapon) {
     constexpr std::int64_t visible_radius = 2;
-    constexpr std::size_t snapshot_limit = 12;
+    constexpr std::size_t snapshot_limit = 24;
     Json peers = Json::array();
     std::vector<std::pair<std::int64_t, std::int64_t>> nearby;
+    std::size_t online_count = 1;
     for (const auto& [peer, presence] : life_presence_) {
-        if (peer == id || presence.scene != snap.scene || (presence.closed && presence.closed->load())) continue;
+        if (peer == id || (presence.closed && presence.closed->load())) continue;
+        ++online_count;
+        if (presence.scene != snap.scene) continue;
         const auto distance = std::abs(presence.tile - snap.tile);
         if (distance <= visible_radius) nearby.emplace_back(distance, peer);
     }
@@ -230,9 +237,16 @@ Json MultiplayerWorld::build_life_snapshot(std::int64_t id, const LifeSnapshot& 
     for (std::size_t i = 0; i < count; ++i) {
         const auto peer = nearby[i].second;
         const auto& presence = life_presence_.at(peer);
-        peers.push_back({{"id", peer}, {"name", presence.name}, {"tile", presence.tile}, {"weapon", presence.weapon}});
+        peers.push_back({{"id", peer},
+                         {"name", presence.name},
+                         {"tile", presence.tile},
+                         {"weapon", presence.weapon},
+                         {"life", presence.life},
+                         {"age", presence.age}});
     }
-    Json result = {{"ok", true}, {"life", snap.generation}, {"age", (snap.generation == 1 ? 15 : 7) + snap.lived / 60000},
+    const auto actor_age = compute_age(snap.generation, snap.lived);
+    Json result = {{"ok", true}, {"self_id", id}, {"online_count", online_count},
+                   {"life", snap.generation}, {"age", actor_age},
                    {"year", snap.elapsed / 60000}, {"scene", snap.scene}, {"herbs", snap.herbs}, {"coins", snap.coins},
                    {"hp", snap.hp}, {"sword", snap.sword}, {"family", snap.family}, {"ripe", snap.elapsed >= snap.ripe},
                    {"memory", snap.memory}, {"stance", snap.stance}, {"won", snap.won}, {"peers", peers},
@@ -426,6 +440,7 @@ Json MultiplayerWorld::life(std::int64_t id, std::uint64_t connection, const std
                 life_presence_.insert_or_assign(
                     id, Presence{connection, seen, std::move(closed), snap.scene, snap.tile,
                                  resolve_display_name(raw_name, snap.generation), snap.generation,
+                                 compute_age(snap.generation, snap.lived),
                                  std::move(equipped_weapon)});
                 result["world_step_us"] = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - started).count();
                 return result;
@@ -858,9 +873,35 @@ Json MultiplayerWorld::life(std::int64_t id, std::uint64_t connection, const std
     if (verb != "look") idempotency_.record(db_, id, request, "life", input, result);
     tx.commit();
     world_seen_ = now;
+    const auto actor_age = compute_age(generation, lived);
+    if (out_pushes != nullptr && !departed.empty()) {
+        for (auto dropped : departed) {
+            const auto dit = life_presence_.find(dropped);
+            if (dit == life_presence_.end()) continue;
+            const auto& dropped_scene = dit->second.scene;
+            for (const auto& [peer, presence] : life_presence_) {
+                if (peer == dropped || presence.scene != dropped_scene) continue;
+                if (presence.closed && presence.closed->load()) continue;
+                out_pushes->push_back(PeerPush{
+                    presence.connection,
+                    Json{{"event", "peer_left"}, {"scene", dropped_scene}, {"actor_id", dropped}},
+                });
+            }
+        }
+    }
     for (auto player : departed) life_presence_.erase(player);
     const auto resolved_name = resolve_display_name(raw_name, generation);
     if (out_pushes != nullptr) {
+        if (scene != orig_scene) {
+            for (const auto& [peer, presence] : life_presence_) {
+                if (peer == id || presence.scene != orig_scene) continue;
+                if (presence.closed && presence.closed->load()) continue;
+                out_pushes->push_back(PeerPush{
+                    presence.connection,
+                    Json{{"event", "peer_left"}, {"scene", orig_scene}, {"actor_id", id}},
+                });
+            }
+        }
         const char* event_type = nullptr;
         if (verb == "left" || verb == "right") {
             event_type = "peer_moved";
@@ -885,6 +926,8 @@ Json MultiplayerWorld::life(std::int64_t id, std::uint64_t connection, const std
                         {"name", resolved_name},
                         {"tile", tile},
                         {"weapon", equipped_weapon},
+                        {"life", generation},
+                        {"age", actor_age},
                     },
                 });
             }
@@ -892,7 +935,7 @@ Json MultiplayerWorld::life(std::int64_t id, std::uint64_t connection, const std
     }
     life_presence_.insert_or_assign(
         id, Presence{connection, now, std::move(closed), scene, tile,
-                     resolved_name, generation,
+                     resolved_name, generation, actor_age,
                      std::move(equipped_weapon)});
     result["world_step_us"] = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - started).count();
     return result;
