@@ -327,7 +327,8 @@ Json MultiplayerWorld::build_life_snapshot(std::int64_t id, const LifeSnapshot& 
 
 Json MultiplayerWorld::life(std::int64_t id, std::uint64_t connection, const std::string& request,
                             const Json& input, RequestControl* control,
-                            std::shared_ptr<std::atomic<std::int64_t>> closed) {
+                            std::shared_ptr<std::atomic<std::int64_t>> closed,
+                            std::vector<PeerPush>* out_pushes) {
     const auto started = Clock::now();
     const auto verb = string_field(input, "verb");
     if (input.size() != 2 || !input.contains("life") || !input["life"].is_number_integer())
@@ -858,9 +859,40 @@ Json MultiplayerWorld::life(std::int64_t id, std::uint64_t connection, const std
     tx.commit();
     world_seen_ = now;
     for (auto player : departed) life_presence_.erase(player);
+    const auto resolved_name = resolve_display_name(raw_name, generation);
+    if (out_pushes != nullptr) {
+        const char* event_type = nullptr;
+        if (verb == "left" || verb == "right") {
+            event_type = "peer_moved";
+        } else if (scene != orig_scene) {
+            event_type = "peer_entered";
+        } else if (verb.rfind("weapon:", 0) == 0) {
+            event_type = "peer_weapon";
+        } else if (verb.rfind("siege:", 0) == 0) {
+            event_type = "peer_siege";
+        }
+        if (event_type != nullptr) {
+            for (const auto& [peer, presence] : life_presence_) {
+                if (peer == id || presence.scene != scene) continue;
+                if (presence.closed && presence.closed->load()) continue;
+                if (std::abs(presence.tile - tile) > visible_radius) continue;
+                out_pushes->push_back(PeerPush{
+                    presence.connection,
+                    Json{
+                        {"event", event_type},
+                        {"scene", scene},
+                        {"actor_id", id},
+                        {"name", resolved_name},
+                        {"tile", tile},
+                        {"weapon", equipped_weapon},
+                    },
+                });
+            }
+        }
+    }
     life_presence_.insert_or_assign(
         id, Presence{connection, now, std::move(closed), scene, tile,
-                     resolve_display_name(raw_name, generation), generation,
+                     resolved_name, generation,
                      std::move(equipped_weapon)});
     result["world_step_us"] = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - started).count();
     return result;

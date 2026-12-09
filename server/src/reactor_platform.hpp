@@ -26,7 +26,7 @@ class ReactorPlatform {
 public:
     virtual ~ReactorPlatform() = default;
     virtual int wait(ReadyEvent* events, std::chrono::milliseconds timeout) = 0;
-    virtual bool accept(std::uint64_t key, bool keep) = 0;
+    virtual bool accept(std::uint64_t key, bool keep, std::string* peer_ip = nullptr) = 0;
     virtual void close(std::uint64_t key) = 0;
     virtual void stop_listening() = 0;
     virtual void want_write(std::uint64_t key, bool enabled) = 0;

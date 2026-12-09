@@ -1,10 +1,12 @@
 #pragma once
 
+#include "metrics.hpp"
 #include "request_control.hpp"
 #include "work_queue.hpp"
 
-#include <cstdint>
 #include <atomic>
+#include <cstddef>
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <optional>
@@ -26,6 +28,7 @@ struct Request {
     Json input;
     std::shared_ptr<std::atomic<std::int64_t>> closed_ms;
     std::shared_ptr<RequestControl> control;
+    std::string peer_ip;
 };
 
 Json error(std::string code);
@@ -35,7 +38,8 @@ class Reactor {
 public:
     using RequestHandler = std::function<void(std::shared_ptr<const Request>)>;
 
-    Reactor(std::uint16_t port, std::chrono::milliseconds chat_timeout, RequestHandler handler, const std::string& address);
+    Reactor(std::uint16_t port, std::chrono::milliseconds chat_timeout, RequestHandler handler,
+            const std::string& address, std::size_t max_per_ip = 0, ServerMetrics* metrics = nullptr);
     ~Reactor();
     Reactor(const Reactor&) = delete;
     Reactor& operator=(const Reactor&) = delete;
@@ -48,6 +52,9 @@ public:
     void post(Task completion);
     bool is_pending(const Request& request) const;
     void finish(const Request& request, Json reply, std::optional<std::int64_t> bind = {});
+    void push_event(std::uint64_t connection_key, Json event_frame);
+    void set_subscribed(std::uint64_t connection_key, bool enabled);
+    bool is_subscribed(std::uint64_t connection_key) const;
 
 private:
     struct Impl;

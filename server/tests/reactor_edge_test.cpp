@@ -1,3 +1,4 @@
+#include "metrics.hpp"
 #include "reactor.hpp"
 #include "reactor_platform.hpp"
 
@@ -321,6 +322,146 @@ TEST(ReactorEdgeTest, PortableOrPlatformCloseUnknownKeyIsNoop) {
     EXPECT_NO_THROW(platform->close(999999));
     EXPECT_NO_THROW(platform->want_write(999999, true));
     EXPECT_NO_THROW(platform->want_write(999999, false));
+}
+
+TEST(ReactorEdgeTest, PushEventDeliveredToPeerWithoutCorruptingPendingRequest) {
+    [[maybe_unused]] WinsockGuard winsock;
+    const std::uint16_t port = pick_free_port();
+    ASSERT_NE(port, 0u);
+
+    zhongnan::ServerMetrics metrics;
+    zhongnan::Reactor* reactor_ptr = nullptr;
+    bool subscribed_before = true;
+    bool subscribed_after_enable = false;
+    bool subscribed_after_disable = true;
+    std::string observed_peer_ip;
+
+    zhongnan::Reactor reactor(
+        port, 500ms,
+        [&](std::shared_ptr<const zhongnan::Request> req) {
+            observed_peer_ip = req->peer_ip;
+            if (req->op == "sub_and_push") {
+                subscribed_before = reactor_ptr->is_subscribed(req->connection);
+                reactor_ptr->set_subscribed(req->connection, true);
+                subscribed_after_enable = reactor_ptr->is_subscribed(req->connection);
+                reactor_ptr->push_event(req->connection, zhongnan::Json{
+                                                             {"event", "peer_moved"},
+                                                             {"scene", "courtyard"},
+                                                             {"actor_id", 42},
+                                                             {"name", "杨过"},
+                                                             {"tile", 3},
+                                                         });
+                reactor_ptr->finish(*req, zhongnan::Json{{"ok", true}, {"echo", "sub_and_push"}});
+            } else if (req->op == "unsub") {
+                reactor_ptr->set_subscribed(req->connection, false);
+                subscribed_after_disable = reactor_ptr->is_subscribed(req->connection);
+                reactor_ptr->finish(*req, zhongnan::Json{{"ok", true}, {"echo", "unsub"}});
+            }
+        },
+        "127.0.0.1", 0, &metrics);
+    reactor_ptr = &reactor;
+    ReactorRunner runner(reactor);
+
+    ScopedSocket client(connect_loopback(port));
+    ASSERT_NE(client.fd, kInvalidSocket);
+
+    ASSERT_TRUE(send_all(client.fd, make_frame({{"id", "req-push-1"}, {"op", "sub_and_push"}})));
+
+    const auto frame1 = read_frame(client.fd);
+    ASSERT_TRUE(frame1.has_value());
+    EXPECT_FALSE(frame1->contains("id"));
+    EXPECT_EQ(frame1->at("event").get<std::string>(), "peer_moved");
+    EXPECT_EQ(frame1->at("scene").get<std::string>(), "courtyard");
+    EXPECT_EQ(frame1->at("tile").get<int>(), 3);
+
+    const auto frame2 = read_frame(client.fd);
+    ASSERT_TRUE(frame2.has_value());
+    EXPECT_EQ(frame2->at("id").get<std::string>(), "req-push-1");
+    EXPECT_TRUE(frame2->at("ok").get<bool>());
+    EXPECT_EQ(frame2->at("echo").get<std::string>(), "sub_and_push");
+
+    ASSERT_TRUE(send_all(client.fd, make_frame({{"id", "req-unsub"}, {"op", "unsub"}})));
+    const auto frame3 = read_frame(client.fd);
+    ASSERT_TRUE(frame3.has_value());
+    EXPECT_EQ(frame3->at("id").get<std::string>(), "req-unsub");
+    EXPECT_TRUE(frame3->at("ok").get<bool>());
+
+    EXPECT_FALSE(subscribed_before);
+    EXPECT_TRUE(subscribed_after_enable);
+    EXPECT_FALSE(subscribed_after_disable);
+    EXPECT_EQ(observed_peer_ip, "127.0.0.1");
+}
+
+TEST(ReactorEdgeTest, PerIpConnectionCapRejectsExcessConnections) {
+    [[maybe_unused]] WinsockGuard winsock;
+    const std::uint16_t port = pick_free_port();
+    ASSERT_NE(port, 0u);
+
+    zhongnan::ServerMetrics metrics;
+    zhongnan::Reactor* reactor_ptr = nullptr;
+    zhongnan::Reactor reactor(
+        port, 500ms,
+        [&](std::shared_ptr<const zhongnan::Request> req) {
+            reactor_ptr->finish(*req, zhongnan::Json{{"ok", true}, {"echo", req->op}});
+        },
+        "127.0.0.1", 2, &metrics);
+    reactor_ptr = &reactor;
+    ReactorRunner runner(reactor);
+
+    ScopedSocket client1(connect_loopback(port));
+    ASSERT_NE(client1.fd, kInvalidSocket);
+    ASSERT_TRUE(send_all(client1.fd, make_frame({{"id", "c1-a"}, {"op", "ping"}})));
+    const auto r1a = read_frame(client1.fd);
+    ASSERT_TRUE(r1a.has_value());
+    EXPECT_TRUE(r1a->at("ok").get<bool>());
+
+    ScopedSocket client2(connect_loopback(port));
+    ASSERT_NE(client2.fd, kInvalidSocket);
+    ASSERT_TRUE(send_all(client2.fd, make_frame({{"id", "c2-a"}, {"op", "ping"}})));
+    const auto r2a = read_frame(client2.fd);
+    ASSERT_TRUE(r2a.has_value());
+    EXPECT_TRUE(r2a->at("ok").get<bool>());
+
+    // 3rd connection from 127.0.0.1 must be immediately closed by the server cap (max_per_ip = 2).
+    {
+        ScopedSocket client3(connect_loopback(port));
+        ASSERT_NE(client3.fd, kInvalidSocket);
+        char probe = 0;
+        const auto n = ::recv(client3.fd, &probe, 1, 0);
+        EXPECT_LE(n, 0);
+    }
+
+    EXPECT_GE(metrics.rejected_per_ip.load(std::memory_order_relaxed), 1u);
+
+    // First 2 connections must remain completely healthy.
+    ASSERT_TRUE(send_all(client1.fd, make_frame({{"id", "c1-b"}, {"op", "ping"}})));
+    const auto r1b = read_frame(client1.fd);
+    ASSERT_TRUE(r1b.has_value());
+    EXPECT_EQ(r1b->at("id").get<std::string>(), "c1-b");
+    EXPECT_TRUE(r1b->at("ok").get<bool>());
+
+    ASSERT_TRUE(send_all(client2.fd, make_frame({{"id", "c2-b"}, {"op", "ping"}})));
+    const auto r2b = read_frame(client2.fd);
+    ASSERT_TRUE(r2b.has_value());
+    EXPECT_EQ(r2b->at("id").get<std::string>(), "c2-b");
+    EXPECT_TRUE(r2b->at("ok").get<bool>());
+
+    // Closing client1 frees its per-IP slot so client4 can connect cleanly.
+    close_socket(client1.fd);
+    client1.fd = kInvalidSocket;
+    for (int attempt = 0; attempt < 40; ++attempt) {
+        if (metrics.active_connections.load(std::memory_order_relaxed) <= 1u) break;
+        std::this_thread::sleep_for(25ms);
+    }
+    EXPECT_EQ(metrics.active_connections.load(std::memory_order_relaxed), 1u);
+
+    ScopedSocket client4(connect_loopback(port));
+    ASSERT_NE(client4.fd, kInvalidSocket);
+    ASSERT_TRUE(send_all(client4.fd, make_frame({{"id", "c4-a"}, {"op", "ping"}})));
+    const auto r4a = read_frame(client4.fd);
+    ASSERT_TRUE(r4a.has_value());
+    EXPECT_EQ(r4a->at("id").get<std::string>(), "c4-a");
+    EXPECT_TRUE(r4a->at("ok").get<bool>());
 }
 
 #ifdef __linux__

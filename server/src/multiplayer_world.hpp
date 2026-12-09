@@ -10,6 +10,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include <nlohmann/json.hpp>
 
@@ -17,6 +18,11 @@ namespace zhongnan {
 
 using Json = nlohmann::json;
 class RequestControl;
+
+struct PeerPush {
+    std::uint64_t connection;
+    Json event;
+};
 
 class MultiplayerWorld {
 public:
@@ -27,7 +33,8 @@ public:
     Json life_guide(std::int64_t player);
     Json life(std::int64_t player, std::uint64_t connection, const std::string& request,
               const Json& input, RequestControl* control,
-              std::shared_ptr<std::atomic<std::int64_t>> closed = {});
+              std::shared_ptr<std::atomic<std::int64_t>> closed = {},
+              std::vector<PeerPush>* out_pushes = nullptr);
     Json life_dialogue_context(std::int64_t player, std::int64_t life, const std::string& npc);
     Json finish_life_chat(std::int64_t player, const std::string& id, const Json& input,
                           const std::string& npc, const Json& response, RequestControl* control);

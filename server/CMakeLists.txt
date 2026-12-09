@@ -189,6 +189,7 @@ if(BUILD_TESTING)
     zhongnan_add_unit_test(async_agent_test tests/async_agent_test.cpp)
     zhongnan_add_unit_test(world_engine_test tests/world_engine_test.cpp)
     target_compile_definitions(world_engine_test PRIVATE "ZHONGNAN_WORLD_CONFIG_PATH=\"${ROOT}/data/world_config.json\"")
+    zhongnan_add_unit_test(observability_test tests/observability_test.cpp)
 
     add_test(NAME backend_smoke COMMAND "${Python3_EXECUTABLE}" -B
         "${ROOT}/scripts/backend-smoke.py" "$<TARGET_FILE:zhongnan_server>")

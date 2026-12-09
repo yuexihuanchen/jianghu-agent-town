@@ -1,5 +1,7 @@
 extends Node
 
+signal event_received(event: Dictionary)
+
 const MAX_FRAME := 65536
 var host := "127.0.0.1"
 
@@ -77,16 +79,52 @@ func request(op: String, fields: Dictionary, request_id: String) -> Dictionary:
 			if data[0] != OK:
 				break
 			buffer.append_array(data[1])
-		if buffer.size() >= 4:
+		var protocol_error := false
+		while buffer.size() >= 4:
 			var length := int(buffer[0]) << 24 | int(buffer[1]) << 16 | int(buffer[2]) << 8 | int(buffer[3])
 			if length < 1 or length > MAX_FRAME:
+				protocol_error = true
 				break
-			if buffer.size() >= length + 4:
-				var answer: Variant = JSON.parse_string(buffer.slice(4, length + 4).get_string_from_utf8())
-				buffer = buffer.slice(length + 4)
-				if answer is Dictionary and answer.get("id") == request_id and answer.get("ok") is bool:
-					return answer
+			if buffer.size() < length + 4:
 				break
+			var answer: Variant = JSON.parse_string(buffer.slice(4, length + 4).get_string_from_utf8())
+			buffer = buffer.slice(length + 4)
+			if answer is Dictionary and answer.has("event") and not answer.has("id"):
+				event_received.emit(answer)
+				continue
+			if answer is Dictionary and answer.get("id") == request_id and answer.get("ok") is bool:
+				return answer
+			protocol_error = true
+			break
+		if protocol_error:
+			break
 		await get_tree().process_frame
 	close()
 	return {"ok": false, "error": "connection_lost"}
+
+
+func poll_events() -> void:
+	if socket.get_status() != StreamPeerTCP.STATUS_CONNECTED:
+		return
+	socket.poll()
+	if socket.get_status() != StreamPeerTCP.STATUS_CONNECTED:
+		close()
+		return
+	var available := mini(socket.get_available_bytes(), MAX_FRAME + 4 - buffer.size())
+	if available > 0:
+		var data := socket.get_partial_data(available)
+		if data[0] != OK:
+			close()
+			return
+		buffer.append_array(data[1])
+	while buffer.size() >= 4:
+		var length := int(buffer[0]) << 24 | int(buffer[1]) << 16 | int(buffer[2]) << 8 | int(buffer[3])
+		if length < 1 or length > MAX_FRAME:
+			close()
+			return
+		if buffer.size() < length + 4:
+			break
+		var frame: Variant = JSON.parse_string(buffer.slice(4, length + 4).get_string_from_utf8())
+		buffer = buffer.slice(length + 4)
+		if frame is Dictionary and frame.has("event") and not frame.has("id"):
+			event_received.emit(frame)

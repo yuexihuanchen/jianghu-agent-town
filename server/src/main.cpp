@@ -1,4 +1,6 @@
 #include "agent_client.hpp"
+#include "logger.hpp"
+#include "metrics.hpp"
 #include "quest.hpp"
 #include "reactor.hpp"
 
@@ -31,6 +33,7 @@ using Player = std::int64_t;
 struct Response {
     Json data;
     std::optional<Player> bind = {};
+    std::vector<PeerPush> pushes = {};
 };
 
 Response reply(Json data) { return {std::move(data)}; }
@@ -128,7 +131,7 @@ public:
     Backend(std::uint16_t game_port, std::uint16_t agent_port, const char* database, std::optional<std::uint32_t> seed, const std::string& address)
         : quest_(database, seed), read_pool_(quest_.path(), 2), rpc_budget_(agent_budget()),
           reactor_(game_port, std::max(3000ms, 2 * rpc_budget_ + 1000ms),
-                   [this](RequestPtr request) { handle(request); }, address),
+                   [this](RequestPtr request) { handle(request); }, address, 0, &metrics_),
           agent_(agent_port) {}
 
     void run() { reactor_.run(); }
@@ -148,6 +151,7 @@ private:
             return;
         }
         if (!reactor_.reserve_job()) {
+            metrics_.busy_rejections.fetch_add(1, std::memory_order_relaxed);
             complete(std::nullopt, "busy");
             return;
         }
@@ -158,9 +162,12 @@ private:
                 if (!request->control->expired()) {
                     try {
                         result.emplace(work());
-                    } catch (const std::exception&) {
+                    } catch (const std::exception& e) {
                         failure = "internal_error";
-                        std::cerr << "worker operation failed\n";
+                        Logger::error("worker", request->id, e.what());
+                    } catch (...) {
+                        failure = "internal_error";
+                        Logger::error("worker", request->id, "unknown exception");
                     }
                 }
                 reactor_.post([this, result = std::move(result), complete = std::move(complete), failure]() mutable {
@@ -169,23 +176,36 @@ private:
                 });
             })) {
             reactor_.release_job();
+            metrics_.busy_rejections.fetch_add(1, std::memory_order_relaxed);
             complete(std::nullopt, "busy");
         }
     }
 
     template <class Work>
     void database(const RequestPtr& request, Work work) {
+        metrics_.db_write_total.fetch_add(1, std::memory_order_relaxed);
         enqueue(db_, request, std::move(work), [this, request](std::optional<Response> result, const char* failure) {
             if (!result) result = reply(error(failure));
+            auto pushes = std::move(result->pushes);
             reactor_.finish(*request, std::move(result->data), result->bind);
+            for (auto& push : pushes) {
+                if (reactor_.is_subscribed(push.connection)) {
+                    reactor_.push_event(push.connection, std::move(push.event));
+                    metrics_.push_events_sent.fetch_add(1, std::memory_order_relaxed);
+                }
+            }
         });
     }
 
     template <class Work>
     void database_read(const RequestPtr& request, Work work) {
+        metrics_.db_read_total.fetch_add(1, std::memory_order_relaxed);
         if (!read_pool_.enabled()) {
-            database(request, [this, work = std::move(work)]() mutable {
+            enqueue(db_, request, [this, work = std::move(work)]() mutable {
                 return work(quest_.connection());
+            }, [this, request](std::optional<Response> result, const char* failure) {
+                if (!result) result = reply(error(failure));
+                reactor_.finish(*request, std::move(result->data), result->bind);
             });
             return;
         }
@@ -211,15 +231,20 @@ private:
             return;
         }
         if (inflight_rpcs_ >= max_inflight_rpcs || !reactor_.reserve_job()) {
+            metrics_.busy_rejections.fetch_add(1, std::memory_order_relaxed);
             complete(std::nullopt, "busy");
             return;
         }
         ++inflight_rpcs_;
+        metrics_.rpc_total.fetch_add(1, std::memory_order_relaxed);
         auto handle = agent_.decide_async(
             turn, rpc_timeout(*request),
             [this, complete = std::move(complete)](AgentDecision decision) mutable {
                 reactor_.post([this, decision = std::move(decision), complete = std::move(complete)]() mutable {
                     --inflight_rpcs_;
+                    if (decision.kind == AgentDecision::Kind::cancelled) {
+                        metrics_.rpc_cancelled.fetch_add(1, std::memory_order_relaxed);
+                    }
                     reactor_.release_job();
                     complete(std::move(decision), nullptr);
                 });
@@ -497,6 +522,29 @@ private:
     }
 
     void handle(const RequestPtr& request) {
+        if (request->op == "metrics") {
+            if (!request->input.empty()) {
+                reactor_.finish(*request, error("invalid_request"));
+                return;
+            }
+            if (request->peer_ip != "127.0.0.1") {
+                reactor_.finish(*request, error("forbidden"));
+                return;
+            }
+            reactor_.finish(*request, Json{{"ok", true}, {"metrics", metrics_.snapshot()}});
+            return;
+        }
+        if (request->op == "subscribe") {
+            if (request->input.size() != 1 || !request->input.contains("events") ||
+                !request->input["events"].is_boolean()) {
+                reactor_.finish(*request, error("invalid_request"));
+                return;
+            }
+            const bool enabled = request->input["events"].get<bool>();
+            reactor_.set_subscribed(request->connection, enabled);
+            reactor_.finish(*request, Json{{"ok", true}, {"subscribed", enabled}});
+            return;
+        }
         if (request->op == "ping") return probe(request);
         if (request->op == "guest") return open_session(request);
         if (!request->player) {
@@ -515,8 +563,10 @@ private:
         }
         if (request->op == "life") {
             database(request, [this, request] {
-                return reply(quest_.life(*request->player, request->connection, request->id,
-                                         request->input, request->control.get(), request->closed_ms));
+                std::vector<PeerPush> pushes;
+                auto data = quest_.life(*request->player, request->connection, request->id,
+                                        request->input, request->control.get(), request->closed_ms, &pushes);
+                return Response{std::move(data), std::nullopt, std::move(pushes)};
             });
             return;
         }
@@ -563,6 +613,7 @@ private:
     const bool trace_status_ = std::getenv("ZHONGNAN_TRACE_STATUS") != nullptr;
     std::set<ChatKey> active_chats_;
     std::size_t inflight_rpcs_ = 0;
+    ServerMetrics metrics_;
     Reactor reactor_;
     WorkQueue db_{128, 1};
     WorkQueue db_read_{128, 2};

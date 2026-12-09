@@ -152,7 +152,8 @@ WorldConfig WorldConfig::load_from_file(const std::string& path) {
             require_string(item, "greeting"),
             require_bool(item, "movable")
         };
-        if (!cfg.life_residents_.emplace(resident.id, std::move(resident)).second) {
+        const auto id = resident.id;
+        if (!cfg.life_residents_.emplace(id, std::move(resident)).second) {
             throw std::runtime_error("world_config: duplicate life_resident id");
         }
     }

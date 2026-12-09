@@ -119,9 +119,12 @@ public:
         return size;
     }
 
-    bool accept(std::uint64_t key, bool keep) override {
+    bool accept(std::uint64_t key, bool keep, std::string* peer_ip = nullptr) override {
         if (!listener_) return false;
-        const int fd = accept4(listener_->get(), nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC);
+        sockaddr_in peer{};
+        socklen_t peer_len = sizeof(peer);
+        const int fd = accept4(listener_->get(), reinterpret_cast<sockaddr*>(&peer), &peer_len,
+                               SOCK_NONBLOCK | SOCK_CLOEXEC);
         if (fd < 0) {
             if (transient() || errno == ECONNABORTED) return false;
             if (errno == EMFILE || errno == ENFILE) {
@@ -135,6 +138,14 @@ public:
                 return false;
             }
             system_failure("accept");
+        }
+        if (peer_ip != nullptr) {
+            char buf[INET_ADDRSTRLEN]{};
+            if (inet_ntop(AF_INET, &peer.sin_addr, buf, sizeof(buf)) != nullptr) {
+                *peer_ip = buf;
+            } else {
+                peer_ip->clear();
+            }
         }
         Fd client(fd);
         if (keep) {

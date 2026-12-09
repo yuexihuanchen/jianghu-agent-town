@@ -45,8 +45,9 @@ Json Quest::life_guide(std::int64_t player) {
 
 Json Quest::life(std::int64_t player, std::uint64_t connection, const std::string& request,
                  const Json& input, RequestControl* control,
-                 std::shared_ptr<std::atomic<std::int64_t>> closed) {
-    return multiplayer_.life(player, connection, request, input, control, std::move(closed));
+                 std::shared_ptr<std::atomic<std::int64_t>> closed,
+                 std::vector<PeerPush>* out_pushes) {
+    return multiplayer_.life(player, connection, request, input, control, std::move(closed), out_pushes);
 }
 
 Json Quest::dialogue_context(std::int64_t player, const std::string& npc) {

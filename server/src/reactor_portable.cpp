@@ -55,9 +55,18 @@ public:
         return count;
     }
 
-    bool accept(std::uint64_t key, bool keep) override {
+    bool accept(std::uint64_t key, bool keep, std::string* peer_ip = nullptr) override {
         if (accept_error_) throw boost::system::system_error(accept_error_, "accept");
         if (!accepted_) return false;
+        if (peer_ip != nullptr) {
+            ErrorCode ec;
+            const auto ep = accepted_->remote_endpoint(ec);
+            if (!ec) {
+                *peer_ip = ep.address().to_string();
+            } else {
+                peer_ip->clear();
+            }
+        }
         if (keep) {
             accepted_->non_blocking(true);
             auto [it, inserted] = clients_.try_emplace(key, std::move(*accepted_));

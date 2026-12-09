@@ -5,7 +5,10 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
+#include <cstdlib>
 #include <set>
+#include <string_view>
 #include <utility>
 
 namespace zhongnan {
@@ -14,10 +17,25 @@ using namespace std::chrono_literals;
 constexpr std::size_t max_frame = 64 * 1024;
 constexpr std::size_t max_output = 128 * 1024;
 constexpr std::size_t max_connections = 512;
+constexpr std::size_t default_max_per_ip_remote = 64;
+constexpr std::size_t default_max_per_ip_loopback = 512;
 constexpr std::size_t max_in_flight = 16;
 constexpr std::size_t max_jobs = 256;
 constexpr auto idle_timeout = 30s;
 constexpr auto request_timeout = 3s;
+
+std::size_t resolve_per_ip_limit(std::size_t explicit_limit) {
+    if (explicit_limit > 0) return explicit_limit;
+    const char* env = std::getenv("ZHONGNAN_MAX_CONN_PER_IP");
+    if (env == nullptr || env[0] == '\0') return 0;
+    const std::string_view text(env);
+    std::size_t parsed = 0;
+    const auto [ptr, ec] = std::from_chars(text.data(), text.data() + text.size(), parsed);
+    if (ec == std::errc{} && ptr == text.data() + text.size() && parsed > 0) {
+        return parsed;
+    }
+    return 0;
+}
 std::string encode_frame(const Json& message) {
     const auto payload = message.dump(-1, ' ', false, Json::error_handler_t::replace);
     const auto size = static_cast<std::uint32_t>(payload.size());
@@ -53,6 +71,8 @@ struct Reactor::Impl {
         ByteBuffer input;
         ByteBuffer output;
         std::optional<std::int64_t> player;
+        std::string peer_ip;
+        bool subscribed = false;
         bool opening_session = false;
         bool peer_eof = false;
         std::unordered_map<std::string, std::shared_ptr<const Request>> pending;
@@ -60,8 +80,16 @@ struct Reactor::Impl {
         Clock::time_point alarm{};
     };
 
-    Impl(std::uint16_t port, std::chrono::milliseconds chat_timeout, RequestHandler handler, const std::string& address)
-        : io(make_reactor_platform(port, address)), handler(std::move(handler)), chat_timeout(chat_timeout) {}
+    Impl(std::uint16_t port, std::chrono::milliseconds chat_timeout, RequestHandler handler,
+         const std::string& address, std::size_t max_per_ip, ServerMetrics* metrics_ptr)
+        : io(make_reactor_platform(port, address)), handler(std::move(handler)),
+          chat_timeout(chat_timeout), configured_max_per_ip(resolve_per_ip_limit(max_per_ip)),
+          metrics(metrics_ptr) {}
+
+    std::size_t effective_limit(const std::string& peer_ip) const {
+        if (configured_max_per_ip > 0) return configured_max_per_ip;
+        return peer_ip == "127.0.0.1" ? default_max_per_ip_loopback : default_max_per_ip_remote;
+    }
 
     void arm(std::uint64_t key, Connection& connection) {
         timers.erase({connection.alarm, key});
@@ -79,6 +107,17 @@ struct Reactor::Impl {
         connection.closed_ms->store(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count());
         for (const auto& entry : connection.pending) entry.second->control->cancel();
         timers.erase({connection.alarm, key});
+        const auto ip_it = ip_counts_.find(connection.peer_ip);
+        if (ip_it != ip_counts_.end()) {
+            if (ip_it->second <= 1) {
+                ip_counts_.erase(ip_it);
+            } else {
+                --ip_it->second;
+            }
+        }
+        if (metrics != nullptr) {
+            metrics->active_connections.fetch_sub(1, std::memory_order_relaxed);
+        }
         io->close(key);
         connections.erase(found);
     }
@@ -103,9 +142,26 @@ struct Reactor::Impl {
         for (unsigned i = 0; i < 32; ++i) {
             const auto key = next_connection++;
             const bool keep = connections.size() < max_connections;
-            if (!io->accept(key, keep)) return;
-            if (keep) {
-                auto entry = connections.try_emplace(key).first;
+            std::string peer_ip;
+            if (!io->accept(key, keep, &peer_ip)) return;
+            if (!keep) continue;
+            const auto ip_it = ip_counts_.find(peer_ip);
+            const std::size_t current = ip_it == ip_counts_.end() ? 0u : ip_it->second;
+            if (current >= effective_limit(peer_ip)) {
+                io->close(key);
+                if (metrics != nullptr) {
+                    metrics->rejected_per_ip.fetch_add(1, std::memory_order_relaxed);
+                }
+                continue;
+            }
+            auto [entry, inserted] = connections.try_emplace(key);
+            if (inserted) {
+                entry->second.peer_ip = peer_ip;
+                ++ip_counts_[peer_ip];
+                if (metrics != nullptr) {
+                    metrics->total_connections.fetch_add(1, std::memory_order_relaxed);
+                    metrics->active_connections.fetch_add(1, std::memory_order_relaxed);
+                }
                 arm(key, entry->second);
             }
         }
@@ -114,12 +170,20 @@ struct Reactor::Impl {
     void dispatch(std::uint64_t key, Json message) {
         if (!message.is_object() || !message.contains("id") || !message["id"].is_string() ||
             !message.contains("op") || !message["op"].is_string()) {
+            if (metrics != nullptr) {
+                metrics->requests_total.fetch_add(1, std::memory_order_relaxed);
+                metrics->requests_error.fetch_add(1, std::memory_order_relaxed);
+            }
             send_response(key, error("invalid_request"));
             return;
         }
         auto id = message["id"].get<std::string>();
         auto op = message["op"].get<std::string>();
         if (id.empty() || id.size() > 64 || id.find('\0') != std::string::npos) {
+            if (metrics != nullptr) {
+                metrics->requests_total.fetch_add(1, std::memory_order_relaxed);
+                metrics->requests_error.fetch_add(1, std::memory_order_relaxed);
+            }
             send_response(key, error("invalid_request"));
             return;
         }
@@ -129,17 +193,26 @@ struct Reactor::Impl {
             return;
         }
         if (connection.pending.size() >= max_in_flight || connection.opening_session || stopping) {
+            if (metrics != nullptr) {
+                metrics->requests_total.fetch_add(1, std::memory_order_relaxed);
+                metrics->requests_error.fetch_add(1, std::memory_order_relaxed);
+                metrics->busy_rejections.fetch_add(1, std::memory_order_relaxed);
+            }
             auto response = error("busy");
             response["id"] = id;
             send_response(key, std::move(response));
             return;
+        }
+        if (metrics != nullptr) {
+            metrics->requests_total.fetch_add(1, std::memory_order_relaxed);
         }
         const auto budget = (op == "chat" || op == "life_chat") ? chat_timeout : request_timeout;
         message.erase("id");
         message.erase("op");
         auto request = std::make_shared<const Request>(Request{
             key, std::move(id), std::move(op), connection.player,
-            std::move(message), connection.closed_ms, std::make_shared<RequestControl>(Clock::now() + budget)});
+            std::move(message), connection.closed_ms, std::make_shared<RequestControl>(Clock::now() + budget),
+            connection.peer_ip});
         connection.pending.emplace(request->id, request);
         connection.opening_session = request->op == "guest";
         arm(key, connection);
@@ -220,9 +293,32 @@ struct Reactor::Impl {
             if (bind && !request.control->expired()) connection.player = bind;
         }
         if (request.control->expired()) response = error("request_timeout");
+        if (metrics != nullptr) {
+            if (response.value("ok", false)) {
+                metrics->requests_ok.fetch_add(1, std::memory_order_relaxed);
+            } else {
+                metrics->requests_error.fetch_add(1, std::memory_order_relaxed);
+            }
+        }
         arm(request.connection, connection);
         response["id"] = request.id;
         send_response(request.connection, std::move(response));
+    }
+
+    void push_event(std::uint64_t key, Json event_frame) {
+        send_response(key, std::move(event_frame));
+    }
+
+    void set_subscribed(std::uint64_t key, bool enabled) {
+        auto found = connections.find(key);
+        if (found != connections.end()) {
+            found->second.subscribed = enabled;
+        }
+    }
+
+    bool is_subscribed(std::uint64_t key) const {
+        const auto found = connections.find(key);
+        return found != connections.end() && found->second.subscribed;
     }
 
     void expire() {
@@ -314,8 +410,11 @@ struct Reactor::Impl {
     bool stopping = false;
     RequestHandler handler;
     const std::chrono::milliseconds chat_timeout;
+    const std::size_t configured_max_per_ip = 0;
+    ServerMetrics* metrics = nullptr;
     std::uint64_t next_connection = 4;
     std::unordered_map<std::uint64_t, Connection> connections;
+    std::unordered_map<std::string, std::size_t> ip_counts_;
     std::set<std::pair<Clock::time_point, std::uint64_t>> timers;
     std::size_t jobs = 0;
     Clock::time_point shutdown_deadline{};
@@ -323,8 +422,9 @@ struct Reactor::Impl {
     std::deque<Task> completions;
 };
 
-Reactor::Reactor(std::uint16_t port, std::chrono::milliseconds chat_timeout, RequestHandler handler, const std::string& address)
-    : impl_(std::make_unique<Impl>(port, chat_timeout, std::move(handler), address)) {}
+Reactor::Reactor(std::uint16_t port, std::chrono::milliseconds chat_timeout, RequestHandler handler,
+                 const std::string& address, std::size_t max_per_ip, ServerMetrics* metrics)
+    : impl_(std::make_unique<Impl>(port, chat_timeout, std::move(handler), address, max_per_ip, metrics)) {}
 Reactor::~Reactor() {
     while (!impl_->connections.empty()) impl_->disconnect(impl_->connections.begin()->first);
 }
@@ -364,6 +464,18 @@ bool Reactor::is_pending(const Request& request) const { return impl_->pending(r
 
 void Reactor::finish(const Request& request, Json reply, std::optional<std::int64_t> bind) {
     impl_->finish(request, std::move(reply), bind);
+}
+
+void Reactor::push_event(std::uint64_t connection_key, Json event_frame) {
+    impl_->push_event(connection_key, std::move(event_frame));
+}
+
+void Reactor::set_subscribed(std::uint64_t connection_key, bool enabled) {
+    impl_->set_subscribed(connection_key, enabled);
+}
+
+bool Reactor::is_subscribed(std::uint64_t connection_key) const {
+    return impl_->is_subscribed(connection_key);
 }
 
 }  // namespace zhongnan
