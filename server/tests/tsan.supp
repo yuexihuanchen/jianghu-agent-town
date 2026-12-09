@@ -1,12 +1,17 @@
 # Prebuilt system/bundled gRPC and Abseil shared libraries are not instrumented
-# with TSan, so internal synchronization inside these libraries (and header-inline
-# gRPC CallOpSet / CompletionQueue bridges) is invisible to TSan.
-# All project C++ code under namespace zhongnan remains strictly checked.
+# with TSan, so internal atomic/mutex synchronization inside these libraries is
+# invisible to TSan while PLT calls (operator new/memcpy/memcmp) are intercepted.
+# Linux distro packages also strip symbols from libabsl_*.so / libgrpc*.so, so
+# frames appear as `<null> (libabsl_status.so+...)`; match by module name via
+# `race:` in addition to symbol prefixes. All project C++ code under namespace
+# zhongnan remains strictly checked.
 called_from_lib:libgrpc.so
 called_from_lib:libgpr.so
 called_from_lib:libgrpc++.so
-called_from_lib:libabsl_graphcycles_internal.so
-called_from_lib:libabsl_synchronization.so
+race:libabsl_
+race:libgrpc
+race:libgpr
+race:libupb
 race:grpc::internal::
 race:grpc_impl::
 race:grpc_core::
