@@ -148,10 +148,10 @@ struct Reactor::Impl {
             const auto ip_it = ip_counts_.find(peer_ip);
             const std::size_t current = ip_it == ip_counts_.end() ? 0u : ip_it->second;
             if (current >= effective_limit(peer_ip)) {
-                io->close(key);
                 if (metrics != nullptr) {
-                    metrics->rejected_per_ip.fetch_add(1, std::memory_order_relaxed);
+                    metrics->rejected_per_ip.fetch_add(1, std::memory_order_release);
                 }
+                io->close(key);
                 continue;
             }
             auto [entry, inserted] = connections.try_emplace(key);

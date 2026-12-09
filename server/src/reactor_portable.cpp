@@ -4,10 +4,17 @@
 
 #include <boost/asio.hpp>
 #include <atomic>
+#include <cerrno>
 #include <csignal>
 #include <deque>
 #include <optional>
 #include <unordered_map>
+
+#ifndef _WIN32
+#include <fcntl.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
 
 namespace zhongnan {
 namespace {
@@ -20,6 +27,14 @@ bool retryable(const ErrorCode& error) {
            error == asio::error::interrupted;
 }
 
+bool fd_exhausted(const ErrorCode& error) {
+    if (error == asio::error::no_descriptors) return true;
+#ifndef _WIN32
+    if (error.value() == EMFILE || error.value() == ENFILE) return true;
+#endif
+    return false;
+}
+
 class PortablePlatform final : public ReactorPlatform {
 public:
     PortablePlatform(std::uint16_t port, const std::string& address)
@@ -27,16 +42,28 @@ public:
 #if defined(_WIN32) && defined(SIGBREAK)
         signals_.add(SIGBREAK);
 #endif
+#ifndef _WIN32
+        idle_fd_ = ::open("/dev/null", O_RDONLY | O_CLOEXEC);
+#endif
         listener_.open(Tcp::v4());
 #ifndef _WIN32
         listener_.set_option(asio::socket_base::reuse_address(true));
 #endif
         listener_.bind(Tcp::endpoint(asio::ip::make_address_v4(address), port));
         listener_.listen(128);
+#ifndef _WIN32
+        listener_.non_blocking(true);
+#endif
         arm_listener();
         signals_.async_wait([this](const ErrorCode& error, int) {
             if (!error) ready_.push_back({shutdown_key, false, false, false, false});
         });
+    }
+
+    ~PortablePlatform() override {
+#ifndef _WIN32
+        if (idle_fd_ >= 0) ::close(idle_fd_);
+#endif
     }
 
     int wait(ReadyEvent* events, std::chrono::milliseconds timeout) override {
@@ -57,10 +84,38 @@ public:
 
     bool accept(std::uint64_t key, bool keep, std::string* peer_ip = nullptr) override {
         if (accept_error_) throw boost::system::system_error(accept_error_, "accept");
+#ifdef _WIN32
         if (!accepted_) return false;
+        Tcp::socket socket = std::move(*accepted_);
+        accepted_.reset();
+#else
+        Tcp::socket socket(context_);
+        ErrorCode error;
+        listener_.accept(socket, error);
+        if (error) {
+            if (retryable(error) || error == asio::error::connection_aborted) {
+                arm_listener();
+                return false;
+            }
+            if (fd_exhausted(error)) {
+                if (idle_fd_ >= 0) {
+                    ::close(idle_fd_);
+                    idle_fd_ = -1;
+                    const int dropped = ::accept(listener_.native_handle(), nullptr, nullptr);
+                    if (dropped >= 0) ::close(dropped);
+                    idle_fd_ = ::open("/dev/null", O_RDONLY | O_CLOEXEC);
+                    arm_listener();
+                    return false;
+                }
+                listener_paused_ = true;
+                return false;
+            }
+            throw boost::system::system_error(error, "accept");
+        }
+#endif
         if (peer_ip != nullptr) {
             ErrorCode ec;
-            const auto ep = accepted_->remote_endpoint(ec);
+            const auto ep = socket.remote_endpoint(ec);
             if (!ec) {
                 *peer_ip = ep.address().to_string();
             } else {
@@ -68,11 +123,10 @@ public:
             }
         }
         if (keep) {
-            accepted_->non_blocking(true);
-            auto [it, inserted] = clients_.try_emplace(key, std::move(*accepted_));
+            socket.non_blocking(true);
+            auto [it, inserted] = clients_.try_emplace(key, std::move(socket));
             if (inserted) arm_read(key, it->second);
         }
-        accepted_.reset();
         arm_listener();
         return true;
     }
@@ -84,11 +138,22 @@ public:
         // Finish the send half before releasing a socket with an outstanding read wait.
         client->second.socket.shutdown(Tcp::socket::shutdown_send, ignored);
         clients_.erase(client);
+#ifndef _WIN32
+        if (idle_fd_ < 0) idle_fd_ = ::open("/dev/null", O_RDONLY | O_CLOEXEC);
+#endif
+        if (listener_paused_ && listener_.is_open()) {
+            listener_paused_ = false;
+            arm_listener();
+        }
     }
 
     void stop_listening() override {
+        listener_paused_ = false;
+        accept_pending_ = false;
         listener_.close();
+#ifdef _WIN32
         accepted_.reset();
+#endif
     }
 
     void want_write(std::uint64_t key, bool enabled) override {
@@ -153,16 +218,33 @@ private:
     };
 
     void arm_listener() {
+        if (!listener_.is_open() || accept_pending_) return;
+        accept_pending_ = true;
+#ifdef _WIN32
         listener_.async_accept([this](const ErrorCode& error, Tcp::socket socket) {
+            accept_pending_ = false;
             if (!listener_.is_open()) return;
             if (error == asio::error::connection_aborted) {
                 arm_listener();
+                return;
+            }
+            if (fd_exhausted(error)) {
+                listener_paused_ = true;
                 return;
             }
             accept_error_ = error;
             if (!error) accepted_.emplace(std::move(socket));
             ready_.push_back({listener_key, true, false, false, false});
         });
+#else
+        listener_.async_wait(Tcp::acceptor::wait_read, [this](const ErrorCode& error) {
+            accept_pending_ = false;
+            if (!listener_.is_open()) return;
+            if (error == asio::error::operation_aborted) return;
+            if (error) accept_error_ = error;
+            ready_.push_back({listener_key, true, false, false, false});
+        });
+#endif
     }
 
     void arm_read(std::uint64_t key, Client& client) {
@@ -202,8 +284,14 @@ private:
     std::unordered_map<std::uint64_t, Client> clients_;
     std::deque<ReadyEvent> ready_;
     std::atomic<bool> wake_posted_{false};
-    std::optional<Tcp::socket> accepted_;
     ErrorCode accept_error_;
+    bool accept_pending_ = false;
+    bool listener_paused_ = false;
+#ifdef _WIN32
+    std::optional<Tcp::socket> accepted_;
+#else
+    int idle_fd_ = -1;
+#endif
 };
 
 }  // namespace
