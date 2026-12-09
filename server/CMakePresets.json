@@ -1,0 +1,135 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 25,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "linux-release",
+      "displayName": "Linux Release (epoll)",
+      "description": "Release build using Linux native epoll reactor",
+      "binaryDir": "${sourceDir}/../build/preset-linux-release",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    },
+    {
+      "name": "linux-asan",
+      "displayName": "Linux ASan + UBSan",
+      "description": "RelWithDebInfo build with AddressSanitizer and UndefinedBehaviorSanitizer",
+      "binaryDir": "${sourceDir}/../build/preset-linux-asan",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "ZHONGNAN_SANITIZER": "ASAN_UBSAN"
+      }
+    },
+    {
+      "name": "linux-tsan",
+      "displayName": "Linux TSan",
+      "description": "RelWithDebInfo build with ThreadSanitizer",
+      "binaryDir": "${sourceDir}/../build/preset-linux-tsan",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "ZHONGNAN_SANITIZER": "TSAN"
+      }
+    },
+    {
+      "name": "linux-asio",
+      "displayName": "Linux Release (Boost.Asio)",
+      "description": "Release build using the portable Boost.Asio reactor on Linux",
+      "binaryDir": "${sourceDir}/../build/preset-linux-asio",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "ZHONGNAN_USE_PORTABLE_REACTOR": "ON"
+      }
+    },
+    {
+      "name": "windows-mingw",
+      "displayName": "Windows MinGW Release",
+      "description": "Release build using MinGW Makefiles and Boost.Asio",
+      "generator": "MinGW Makefiles",
+      "binaryDir": "${sourceDir}/../build/preset-win-mingw",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "linux-release",
+      "configurePreset": "linux-release"
+    },
+    {
+      "name": "linux-asan",
+      "configurePreset": "linux-asan"
+    },
+    {
+      "name": "linux-tsan",
+      "configurePreset": "linux-tsan"
+    },
+    {
+      "name": "linux-asio",
+      "configurePreset": "linux-asio"
+    },
+    {
+      "name": "windows-mingw",
+      "configurePreset": "windows-mingw"
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "linux-release",
+      "configurePreset": "linux-release",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "linux-asan",
+      "configurePreset": "linux-asan",
+      "output": {
+        "outputOnFailure": true
+      },
+      "filter": {
+        "include": {
+          "label": "unit"
+        }
+      },
+      "environment": {
+        "ASAN_OPTIONS": "detect_leaks=1:halt_on_error=1",
+        "UBSAN_OPTIONS": "print_stacktrace=1:halt_on_error=1"
+      }
+    },
+    {
+      "name": "linux-tsan",
+      "configurePreset": "linux-tsan",
+      "output": {
+        "outputOnFailure": true
+      },
+      "filter": {
+        "include": {
+          "label": "unit"
+        }
+      },
+      "environment": {
+        "TSAN_OPTIONS": "halt_on_error=1:suppressions=${sourceDir}/tests/tsan.supp"
+      }
+    },
+    {
+      "name": "linux-asio",
+      "configurePreset": "linux-asio",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "windows-mingw",
+      "configurePreset": "windows-mingw",
+      "output": {
+        "outputOnFailure": true
+      }
+    }
+  ]
+}

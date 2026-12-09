@@ -187,7 +187,7 @@ struct Signal {
 
     bool wait_for(std::chrono::milliseconds timeout) {
         std::unique_lock<std::mutex> lock(mu);
-        return cv.wait_for(lock, timeout, [this] { return set; });
+        return cv.wait_until(lock, std::chrono::system_clock::now() + timeout, [this] { return set; });
     }
 };
 

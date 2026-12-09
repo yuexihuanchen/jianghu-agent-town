@@ -93,13 +93,12 @@ TEST(AsyncAgentTest, ThirtyTwoConcurrentSlowRpcsCompleteWithoutBlocking) {
     LocalAgentServer server(250);
     ASSERT_TRUE(server.started());
 
-    zhongnan::AgentClient client(server.port());
     constexpr std::size_t kCount = 32;
-
     std::mutex mu;
     std::condition_variable cv;
     std::size_t completed = 0;
     std::vector<zhongnan::AgentDecision> results(kCount, {Kind::unavailable, {}});
+    zhongnan::AgentClient client(server.port());
 
     const auto start = std::chrono::steady_clock::now();
     for (std::size_t i = 0; i < kCount; ++i) {
@@ -118,7 +117,8 @@ TEST(AsyncAgentTest, ThirtyTwoConcurrentSlowRpcsCompleteWithoutBlocking) {
 
     {
         std::unique_lock<std::mutex> lock(mu);
-        ASSERT_TRUE(cv.wait_for(lock, 4000ms, [&] { return completed == kCount; }));
+        ASSERT_TRUE(cv.wait_until(lock, std::chrono::system_clock::now() + 4000ms,
+                                  [&] { return completed == kCount; }));
     }
     const auto elapsed_ms =
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
@@ -134,12 +134,11 @@ TEST(AsyncAgentTest, CancelHandleAbortsInFlightRpcPromptly) {
     LocalAgentServer server(5000);
     ASSERT_TRUE(server.started());
 
-    zhongnan::AgentClient client(server.port());
-
     std::mutex mu;
     std::condition_variable cv;
     bool done = false;
     zhongnan::AgentDecision result{Kind::unavailable, {}};
+    zhongnan::AgentClient client(server.port());
 
     const auto start = std::chrono::steady_clock::now();
     auto handle = client.decide_async(
@@ -159,7 +158,7 @@ TEST(AsyncAgentTest, CancelHandleAbortsInFlightRpcPromptly) {
 
     {
         std::unique_lock<std::mutex> lock(mu);
-        ASSERT_TRUE(cv.wait_for(lock, 2000ms, [&] { return done; }));
+        ASSERT_TRUE(cv.wait_until(lock, std::chrono::system_clock::now() + 2000ms, [&] { return done; }));
     }
     const auto elapsed_ms =
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
@@ -172,13 +171,12 @@ TEST(AsyncAgentTest, RequestControlCancelPropagatesToGrpc) {
     LocalAgentServer server(5000);
     ASSERT_TRUE(server.started());
 
-    zhongnan::AgentClient client(server.port());
-    zhongnan::RequestControl control(zhongnan::Clock::now() + 5s);
-
     std::mutex mu;
     std::condition_variable cv;
     bool done = false;
     zhongnan::AgentDecision result{Kind::unavailable, {}};
+    zhongnan::RequestControl control(zhongnan::Clock::now() + 5s);
+    zhongnan::AgentClient client(server.port());
 
     const auto start = std::chrono::steady_clock::now();
     auto handle = client.decide_async(
@@ -199,7 +197,7 @@ TEST(AsyncAgentTest, RequestControlCancelPropagatesToGrpc) {
 
     {
         std::unique_lock<std::mutex> lock(mu);
-        ASSERT_TRUE(cv.wait_for(lock, 2000ms, [&] { return done; }));
+        ASSERT_TRUE(cv.wait_until(lock, std::chrono::system_clock::now() + 2000ms, [&] { return done; }));
     }
     const auto elapsed_ms =
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
@@ -244,13 +242,12 @@ TEST(AsyncAgentTest, CallbackExceptionDoesNotBreakPollerOrSubsequentRpcs) {
     LocalAgentServer server(10);
     ASSERT_TRUE(server.started());
 
-    zhongnan::AgentClient client(server.port());
-
     std::mutex mu;
     std::condition_variable cv;
     bool first_fired = false;
     bool second_done = false;
     zhongnan::AgentDecision second_result{Kind::unavailable, {}};
+    zhongnan::AgentClient client(server.port());
 
     (void)client.decide_async(
         make_turn("throws-std"), 2000ms,
@@ -265,7 +262,7 @@ TEST(AsyncAgentTest, CallbackExceptionDoesNotBreakPollerOrSubsequentRpcs) {
 
     {
         std::unique_lock<std::mutex> lock(mu);
-        ASSERT_TRUE(cv.wait_for(lock, 2000ms, [&] { return first_fired; }));
+        ASSERT_TRUE(cv.wait_until(lock, std::chrono::system_clock::now() + 2000ms, [&] { return first_fired; }));
     }
 
     (void)client.decide_async(
@@ -281,7 +278,7 @@ TEST(AsyncAgentTest, CallbackExceptionDoesNotBreakPollerOrSubsequentRpcs) {
 
     {
         std::unique_lock<std::mutex> lock(mu);
-        ASSERT_TRUE(cv.wait_for(lock, 2000ms, [&] { return second_done; }));
+        ASSERT_TRUE(cv.wait_until(lock, std::chrono::system_clock::now() + 2000ms, [&] { return second_done; }));
     }
     EXPECT_EQ(static_cast<int>(second_result.kind), static_cast<int>(Kind::reply));
     EXPECT_EQ(second_result.reply, "echo:after-throw");

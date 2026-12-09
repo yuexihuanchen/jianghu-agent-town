@@ -1,0 +1,9 @@
+# Prebuilt system/bundled gRPC shared libraries are not instrumented with TSan,
+# so synchronization inside libgrpc.so / libgpr.so (and header-inline grpc::internal
+# CallOpSet / CompletionQueue bridges) is invisible to TSan.
+# All project C++ code under namespace zhongnan remains strictly checked.
+called_from_lib:libgrpc.so
+called_from_lib:libgpr.so
+called_from_lib:libgrpc++.so
+race:grpc::internal::
+race:grpc_impl::

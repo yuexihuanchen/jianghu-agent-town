@@ -1,0 +1,180 @@
+name: C++ Server CI
+
+on:
+  push:
+    branches:
+      - main
+      - "feat/**"
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  linux-release:
+    name: Linux Release (epoll)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            cmake \
+            pkg-config \
+            libsqlite3-dev \
+            nlohmann-json3-dev \
+            libgrpc++-dev \
+            libprotobuf-dev \
+            protobuf-compiler \
+            protobuf-compiler-grpc \
+            libgtest-dev \
+            python3-venv
+
+      - name: Set up Python RPC venv
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install --upgrade pip
+          .venv/bin/pip install "grpcio>=1.60" "grpcio-tools>=1.60" "typing-extensions>=4.12"
+
+      - name: Configure
+        run: |
+          cmake -S server -B build/ci-release \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DPython3_EXECUTABLE="$PWD/.venv/bin/python"
+
+      - name: Build
+        run: cmake --build build/ci-release -j "$(nproc)"
+
+      - name: Run full test suite
+        run: ctest --test-dir build/ci-release --output-on-failure
+
+  linux-asan-ubsan:
+    name: Linux ASan + UBSan
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            cmake \
+            pkg-config \
+            libsqlite3-dev \
+            nlohmann-json3-dev \
+            libgrpc++-dev \
+            libprotobuf-dev \
+            protobuf-compiler \
+            protobuf-compiler-grpc \
+            libgtest-dev \
+            python3-venv
+
+      - name: Set up Python RPC venv
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install --upgrade pip
+          .venv/bin/pip install "grpcio>=1.60" "grpcio-tools>=1.60" "typing-extensions>=4.12"
+
+      - name: Configure
+        run: |
+          cmake -S server -B build/ci-asan \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DZHONGNAN_SANITIZER=ASAN_UBSAN \
+            -DPython3_EXECUTABLE="$PWD/.venv/bin/python"
+
+      - name: Build
+        run: cmake --build build/ci-asan -j "$(nproc)"
+
+      - name: Run C++ GTest unit tests under ASan + UBSan
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: ctest --test-dir build/ci-asan -L unit --output-on-failure
+
+  linux-tsan:
+    name: Linux TSan
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            cmake \
+            pkg-config \
+            libsqlite3-dev \
+            nlohmann-json3-dev \
+            libgrpc++-dev \
+            libprotobuf-dev \
+            protobuf-compiler \
+            protobuf-compiler-grpc \
+            libgtest-dev \
+            python3-venv
+
+      - name: Set up Python RPC venv
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install --upgrade pip
+          .venv/bin/pip install "grpcio>=1.60" "grpcio-tools>=1.60" "typing-extensions>=4.12"
+
+      - name: Configure
+        run: |
+          cmake -S server -B build/ci-tsan \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DZHONGNAN_SANITIZER=TSAN \
+            -DPython3_EXECUTABLE="$PWD/.venv/bin/python"
+
+      - name: Build
+        run: cmake --build build/ci-tsan -j "$(nproc)"
+
+      - name: Run C++ GTest unit tests under TSan
+        env:
+          TSAN_OPTIONS: halt_on_error=1:suppressions=${{ github.workspace }}/server/tests/tsan.supp
+        run: setarch "$(uname -m)" -R ctest --test-dir build/ci-tsan -L unit --output-on-failure
+
+  linux-portable-asio:
+    name: Linux Portable Reactor (Boost.Asio)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            cmake \
+            pkg-config \
+            libboost-dev \
+            libsqlite3-dev \
+            nlohmann-json3-dev \
+            libgrpc++-dev \
+            libprotobuf-dev \
+            protobuf-compiler \
+            protobuf-compiler-grpc \
+            libgtest-dev \
+            python3-venv
+
+      - name: Set up Python RPC venv
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install --upgrade pip
+          .venv/bin/pip install "grpcio>=1.60" "grpcio-tools>=1.60" "typing-extensions>=4.12"
+
+      - name: Configure
+        run: |
+          cmake -S server -B build/ci-asio \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DZHONGNAN_USE_PORTABLE_REACTOR=ON \
+            -DPython3_EXECUTABLE="$PWD/.venv/bin/python"
+
+      - name: Build
+        run: cmake --build build/ci-asio -j "$(nproc)"
+
+      - name: Run full test suite
+        run: ctest --test-dir build/ci-asio --output-on-failure
