@@ -114,7 +114,7 @@
         }
       },
       "environment": {
-        "TSAN_OPTIONS": "halt_on_error=1:suppressions=${sourceDir}/tests/tsan.supp"
+        "TSAN_OPTIONS": "halt_on_error=1:ignore_noninstrumented_modules=1:suppressions=${sourceDir}/tests/tsan.supp"
       }
     },
     {

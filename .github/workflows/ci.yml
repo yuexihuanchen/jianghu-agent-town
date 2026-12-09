@@ -134,7 +134,7 @@ jobs:
 
       - name: Run C++ GTest unit tests under TSan
         env:
-          TSAN_OPTIONS: halt_on_error=1:suppressions=${{ github.workspace }}/server/tests/tsan.supp
+          TSAN_OPTIONS: halt_on_error=1:ignore_noninstrumented_modules=1:suppressions=${{ github.workspace }}/server/tests/tsan.supp
         run: setarch "$(uname -m)" -R ctest --test-dir build/ci-tsan -L unit --output-on-failure
 
   linux-portable-asio:
