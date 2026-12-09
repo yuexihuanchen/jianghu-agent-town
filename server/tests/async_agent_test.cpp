@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -218,6 +219,72 @@ TEST(AsyncAgentTest, RequestControlCancelPropagatesToGrpc) {
     EXPECT_TRUE(committed.begin_commit());
     committed.cancel();
     EXPECT_FALSE(invoked_after_commit);
+
+    // Registering on_cancel on an already-expired (deadline-passed) RequestControl invokes immediately.
+    zhongnan::RequestControl expired(zhongnan::Clock::now() - 1ms);
+    bool invoked_on_expired = false;
+    expired.on_cancel([&] { invoked_on_expired = true; });
+    EXPECT_TRUE(invoked_on_expired);
+    EXPECT_TRUE(expired.expired());
+
+    // Registering on_cancel after begin_commit() does NOT invoke even after cancel() or deadline expiry.
+    zhongnan::RequestControl committed_late(zhongnan::Clock::now() + 10ms);
+    EXPECT_TRUE(committed_late.begin_commit());
+    bool invoked_registered_after_commit = false;
+    committed_late.on_cancel([&] { invoked_registered_after_commit = true; });
+    committed_late.cancel();
+    EXPECT_FALSE(invoked_registered_after_commit);
+    std::this_thread::sleep_for(20ms);
+    bool invoked_after_commit_and_deadline = false;
+    committed_late.on_cancel([&] { invoked_after_commit_and_deadline = true; });
+    EXPECT_FALSE(invoked_after_commit_and_deadline);
+}
+
+TEST(AsyncAgentTest, CallbackExceptionDoesNotBreakPollerOrSubsequentRpcs) {
+    LocalAgentServer server(10);
+    ASSERT_TRUE(server.started());
+
+    zhongnan::AgentClient client(server.port());
+
+    std::mutex mu;
+    std::condition_variable cv;
+    bool first_fired = false;
+    bool second_done = false;
+    zhongnan::AgentDecision second_result{Kind::unavailable, {}};
+
+    (void)client.decide_async(
+        make_turn("throws-std"), 2000ms,
+        [&mu, &cv, &first_fired](zhongnan::AgentDecision) {
+            {
+                std::lock_guard<std::mutex> lock(mu);
+                first_fired = true;
+            }
+            cv.notify_one();
+            throw std::runtime_error("intentional callback failure");
+        });
+
+    {
+        std::unique_lock<std::mutex> lock(mu);
+        ASSERT_TRUE(cv.wait_for(lock, 2000ms, [&] { return first_fired; }));
+    }
+
+    (void)client.decide_async(
+        make_turn("after-throw"), 2000ms,
+        [&mu, &cv, &second_done, &second_result](zhongnan::AgentDecision decision) {
+            {
+                std::lock_guard<std::mutex> lock(mu);
+                second_result = std::move(decision);
+                second_done = true;
+            }
+            cv.notify_one();
+        });
+
+    {
+        std::unique_lock<std::mutex> lock(mu);
+        ASSERT_TRUE(cv.wait_for(lock, 2000ms, [&] { return second_done; }));
+    }
+    EXPECT_EQ(static_cast<int>(second_result.kind), static_cast<int>(Kind::reply));
+    EXPECT_EQ(second_result.reply, "echo:after-throw");
 }
 
 TEST(AsyncAgentTest, DestructorCleanlyDrainsInFlightRpcs) {

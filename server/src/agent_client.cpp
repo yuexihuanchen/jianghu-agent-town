@@ -4,6 +4,8 @@
 #include "agent.grpc.pb.h"
 
 #include <condition_variable>
+#include <exception>
+#include <iostream>
 #include <mutex>
 #include <thread>
 #include <unordered_map>
@@ -155,7 +157,15 @@ struct AgentClient::Impl {
                                              call->request_id, call->has_tool_result);
             auto callback = std::move(call->on_done);
             call.reset();
-            if (callback) callback(std::move(decision));
+            if (callback) {
+                try {
+                    callback(std::move(decision));
+                } catch (const std::exception& e) {
+                    std::cerr << "agent callback failed: " << e.what() << '\n';
+                } catch (...) {
+                    std::cerr << "agent callback failed: unknown exception\n";
+                }
+            }
         }
     }
 
@@ -228,22 +238,31 @@ std::shared_ptr<AgentCancelHandle> AgentClient::decide_async(
     call->cancel_state->context = &call->context;
     call->context.set_deadline(std::chrono::system_clock::now() + timeout);
 
-    auto handle = std::shared_ptr<AgentCancelHandle>(new AgentCancelHandle(call->cancel_state));
+    Kind early_kind = Kind::cancelled;
     {
         std::lock_guard<std::mutex> lock(impl_->active_mu);
         if (!impl_->shutting_down) {
-            void* tag = call.get();
-            impl_->active_calls.emplace(tag, call);
             call->rpc = impl_->stub->PrepareAsyncDecideNextAction(&call->context, call->request, &impl_->cq);
-            call->rpc->StartCall();
-            call->rpc->Finish(&call->response, &call->status, tag);
-            return handle;
+            if (call->rpc) {
+                void* tag = call.get();
+                auto handle = std::shared_ptr<AgentCancelHandle>(new AgentCancelHandle(call->cancel_state));
+                impl_->active_calls.emplace(tag, call);
+                call->rpc->StartCall();
+                call->rpc->Finish(&call->response, &call->status, tag);
+                return handle;
+            }
+            early_kind = Kind::unavailable;
         }
     }
 
+    {
+        std::lock_guard<std::mutex> lock(call->cancel_state->mu);
+        call->cancel_state->finished = true;
+        call->cancel_state->context = nullptr;
+    }
     auto callback = std::move(call->on_done);
     call.reset();
-    if (callback) callback({Kind::cancelled, {}});
+    if (callback) callback({early_kind, {}});
     return noop_handle;
 }
 

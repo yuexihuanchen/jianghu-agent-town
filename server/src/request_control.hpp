@@ -36,7 +36,9 @@ public:
         std::function<void()> stale;
         {
             std::lock_guard<std::mutex> lock(mutex_);
-            if (cancelled_) {
+            if (cancelled_ || (!committing_ && Clock::now() >= deadline_)) {
+                cancelled_ = true;
+                stale = std::move(on_cancel_);
                 invoke_now = true;
             } else if (!committing_) {
                 stale = std::move(on_cancel_);
